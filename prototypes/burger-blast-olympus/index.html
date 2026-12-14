@@ -7,6 +7,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Burger Blast Olympus</title>
+<meta name="claude:search" content="A bright cartoon 3D third-person shooter played in the browser. Pick one of three heroes and aim a tiny man who fires burgers from his mouth at harpies, minotaurs, cyclopes, gorgons and a many-headed Hydra on a Greek island. Each level you grow bigger and a new friend joins your squad; a stomp special sprays bombs. Keyboard and mouse.">
 <style>
   html, body { margin: 0; height: 100%; background: #6ec3f4; overflow: hidden; }
   body { font-variant-numeric: tabular-nums; }
@@ -572,7 +573,7 @@ const titleHeroes = HEROES.map((h, i) => {
 const titleRing = part(titleGroup, G.tor, 0xffd84a, 0, 0, 30, 0.75, 0.75, 0.5, { rx: Math.PI / 2, mat: GLOW(0xffd84a), outline: false });
 const titleOsmar = makeOsmar(); titleOsmar.g.scale.setScalar(0.5);
 {
-  const x = 0, z = 33.2, gy = groundH(x, z);
+  const x = -4.9, z = 31.6, gy = groundH(x, z);
   part(titleGroup, G.cyl, MARBLE, x, gy + 0.3, z, 0.35, 0.6, 0.35, { outline: false });
   titleOsmar.g.position.set(x, gy + 0.6, z); titleGroup.add(titleOsmar.g);
 }
@@ -1345,8 +1346,8 @@ const scenes = {
         const s = toScreen(new V3((i - 1) * 2.6, groundH((i - 1) * 2.6, 30) - 0.15, 30));
         if (s) text(HEROES[i].name, s.x, s.y + 16, i === heroPick ? 26 : 20, i === heroPick ? '#ffd84a' : '#ffffff');
       });
-      const so = toScreen(titleOsmar.g.position.clone().add(new V3(0, 1.5, 0)));
-      if (so) text('Osmar Marcos, your burger blaster', so.x, so.y - 6, 16, '#ffe9c0');
+      const so = toScreen(titleOsmar.g.position.clone().add(new V3(0, -0.7, 0)));
+      if (so) { const x = Math.max(110, so.x); text('Osmar Marcos', x, so.y + 6, 20, '#ffd84a'); text('your burger blaster', x, so.y + 30, 15, '#ffffff'); }
       rrect(W / 2 - 360, H - 132, 720, 112, 16, 'rgba(29,18,54,0.6)');
       CONTROLS.forEach((c, i) => text(c, W / 2, H - 108 + i * 32, 17, '#ffffff'));
     },
