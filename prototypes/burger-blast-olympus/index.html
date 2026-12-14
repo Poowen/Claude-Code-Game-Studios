@@ -1,0 +1,1447 @@
+<!doctype html>
+<!-- PROTOTYPE - NOT FOR PRODUCTION -->
+<!-- Question: Is aiming a burger-spitting little man at mythical monsters, while your squad grows each level, fun in a bright third-person shooter? -->
+<!-- Date: 2026-12-14 -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Burger Blast Olympus</title>
+<meta name="claude:search" content="A bright cartoon 3D third-person shooter played in the browser. Pick one of three heroes and aim a tiny man who fires burgers from his mouth at harpies, minotaurs, cyclopes, gorgons and a many-headed Hydra on a Greek island. Each level you grow bigger and a new friend joins your squad; a stomp special sprays bombs. Keyboard and mouse.">
+<style>
+  html, body { margin: 0; height: 100%; background: #6ec3f4; overflow: hidden; }
+  body { font-variant-numeric: tabular-nums; }
+  canvas { display: block; position: absolute; }
+  #game { cursor: crosshair; }
+</style>
+</head>
+<body>
+<canvas id="world"></canvas>
+<canvas id="game"></canvas>
+<script src="vendor/three.js"></script>
+<script src="config.js"></script>
+<script>
+'use strict';
+// Burger Blast Olympus: a bright cartoon third-person shooter. Pick Owen, Yoon or John Amoglian,
+// aim Osmar Marcos (a tiny man who spits burgers), clear six levels of Greek monsters, grow and
+// recruit a squad, and beat the Hydra. Every figure is built from three.js shapes in code.
+
+// ---- Built to be checked ----------------------------------------------------------------
+const params = new URLSearchParams(location.search);
+const tune = new Proxy({}, { get: (_, k) => CONFIG[k].value }); // live: tune.speed is CONFIG.speed.value
+const STEP = 1 / 60;            // simulation step in seconds; motion is per second, never per frame
+const W = 1280, H = 720;        // logical size of the HUD
+const FONT = '"Trebuchet MS", "Segoe UI", Verdana, sans-serif';
+const TITLE = 'Burger Blast Olympus';
+const CONTROLS = [
+  'WASD: run    Mouse: aim (click to lock)    Arrows: aim with keys',
+  'Hold click or F: blast burgers    Space: jump    Shift: sprint',
+  'Q: OSMAR STOMP when the meter is full    P / Esc: pause    M: mute',
+];
+const clock = window.GAME_CLOCK || { now: () => performance.now() / 1000 }; // a check may inject one
+const CHEAP = params.get('render') === 'cheap'; // a headless shot or check: 3D draws cheap; players never see it
+let seed;
+function rng() { // mulberry32; every gameplay random call reads this, never Math.random
+  seed = (seed + 0x6D2B79F5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+}
+const events = []; // window.game.events: anything the game wants a run to see
+const V3 = THREE.Vector3;
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+
+// ---- Screen: a 3D canvas under a 2D HUD canvas, same box --------------------------------
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const worldCanvas = document.getElementById('world');
+const renderer = new THREE.WebGLRenderer({ canvas: worldCanvas, antialias: !CHEAP });
+renderer.setPixelRatio(CHEAP ? 0.5 : Math.min(devicePixelRatio || 1, 2));
+renderer.shadowMap.enabled = !CHEAP;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+function fit() { // fills the window at any size and pixel ratio, 16:9
+  const s = Math.min(innerWidth / W, innerHeight / H);
+  const r = s * (devicePixelRatio || 1);
+  canvas.width = Math.round(W * r); canvas.height = Math.round(H * r);
+  const cw = Math.round(W * s), ch = Math.round(H * s);
+  const left = Math.floor((innerWidth - cw) / 2) + 'px', top = Math.floor((innerHeight - ch) / 2) + 'px';
+  for (const c of [canvas, worldCanvas]) { c.style.width = cw + 'px'; c.style.height = ch + 'px'; c.style.left = left; c.style.top = top; }
+  ctx.setTransform(r, 0, 0, r, 0, 0);
+  renderer.setSize(cw, ch, false);
+}
+addEventListener('resize', fit); fit();
+function text(s, x, y, size, c, align = 'center', stroke = '#1d1236') {
+  ctx.font = `900 ${size}px ${FONT}`; ctx.textAlign = align; ctx.textBaseline = 'middle';
+  if (stroke) { ctx.lineJoin = 'round'; ctx.lineWidth = Math.max(3, size * 0.18); ctx.strokeStyle = stroke; ctx.strokeText(s, x, y); }
+  ctx.fillStyle = c; ctx.fillText(s, x, y);
+}
+function rrect(x, y, w, h, r, fill, stroke) {
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
+  if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+  if (stroke) { ctx.lineWidth = 3; ctx.strokeStyle = stroke; ctx.stroke(); }
+}
+
+// ---- Input: keys by position (event.code), OS key repeat ignored; mouse aim ---------------
+const down = new Set(), hit = new Set();
+const pressed = code => hit.has(code); // true for one step after the key goes down
+let mouseDX = 0, mouseDY = 0, mouseFire = false;
+addEventListener('keydown', e => {
+  startAudio();
+  if (!e.repeat) { down.add(e.code); hit.add(e.code); }
+  if (e.code === 'Space' || e.code.startsWith('Arrow')) e.preventDefault();
+});
+addEventListener('keyup', e => down.delete(e.code));
+addEventListener('blur', () => { down.clear(); mouseFire = false; });
+canvas.addEventListener('pointerdown', e => {
+  startAudio();
+  if (scene === 'play') {
+    if (document.pointerLockElement !== canvas && canvas.requestPointerLock) {
+      try { const p = canvas.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (err) { /* no lock: aim with keys */ }
+    }
+    if (e.button === 0) mouseFire = true;
+  } else if (scene === 'title') {
+    const r = canvas.getBoundingClientRect();
+    const x = (e.clientX - r.left) / r.width * W, y = (e.clientY - r.top) / r.height * H;
+    if (y > 150 && y < 560) { const pick = x < W * 0.37 ? 0 : x > W * 0.63 ? 2 : 1; if (pick === heroPick) startGame(); else heroPick = pick; }
+  }
+});
+addEventListener('pointerup', e => { if (e.button === 0) mouseFire = false; });
+addEventListener('mousemove', e => {
+  // Locked: the mouse aims. Where a page cannot lock it (an embedded frame), dragging with the button held aims.
+  if (scene === 'play' && (document.pointerLockElement === canvas || mouseFire)) { mouseDX += e.movementX; mouseDY += e.movementY; }
+});
+document.addEventListener('pointerlockchange', () => {
+  if (document.pointerLockElement !== canvas && scene === 'play') { scene = 'pause'; mouseFire = false; }
+});
+function unlock() { if (document.pointerLockElement && document.exitPointerLock) document.exitPointerLock(); }
+
+// ---- Audio: started on first input, mute on M --------------------------------------------
+let audio = null, muted = false;
+function startAudio() {
+  if (!audio) {
+    const ac = window.GAME_AUDIO || new (window.AudioContext || window.webkitAudioContext)(); // a check may inject one
+    const out = ac.createGain(); out.gain.value = muted ? 0 : tune.volume;
+    out.connect(ac.destination); audio = { ac, out };
+    const len = ac.sampleRate * 0.6, buf = ac.createBuffer(1, len, ac.sampleRate), d = buf.getChannelData(0);
+    let s = 12345; for (let i = 0; i < len; i++) { s = (s * 16807) % 2147483647; d[i] = (s / 2147483647 * 2 - 1) * (1 - i / len); }
+    audio.noise = buf;
+  }
+  if (audio.ac.state === 'suspended') audio.ac.resume();
+}
+function setMuted(m) { muted = m; if (audio) audio.out.gain.value = m ? 0 : tune.volume; }
+addEventListener('tune', () => setMuted(muted));
+function tone(freq, dur, type = 'square', vol = 0.3, freq2) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime, o = audio.ac.createOscillator(), g = audio.ac.createGain();
+  o.type = type; o.frequency.setValueAtTime(freq, t);
+  if (freq2) o.frequency.exponentialRampToValueAtTime(freq2, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out); o.start(t); o.stop(t + dur);
+}
+function boom(vol = 0.5, dur = 0.5) {
+  if (!audio || muted) return;
+  const t = audio.ac.currentTime, src = audio.ac.createBufferSource(), f = audio.ac.createBiquadFilter(), g = audio.ac.createGain();
+  src.buffer = audio.noise; f.type = 'lowpass'; f.frequency.value = 600;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  src.connect(f).connect(g).connect(audio.out); src.start(t); src.stop(t + dur);
+}
+const sfx = {
+  burger: () => tone(420, 0.09, 'sine', 0.18, 180),
+  hit: () => tone(700, 0.07, 'triangle', 0.16, 1100),
+  kill: () => { tone(520, 0.12, 'square', 0.12, 260); tone(260, 0.2, 'triangle', 0.12, 90); },
+  hurt: () => tone(200, 0.2, 'sawtooth', 0.2, 80),
+  bonk: () => { tone(160, 0.25, 'square', 0.25, 60); tone(900, 0.15, 'sine', 0.2, 300); },
+  boom: () => boom(0.45, 0.5),
+  level: () => { [523, 659, 784, 1047].forEach((f, i) => setTimeout(() => tone(f, 0.22, 'square', 0.14), i * 110)); },
+  pickup: () => tone(600, 0.15, 'sine', 0.2, 1200),
+  roar: () => tone(110, 0.5, 'sawtooth', 0.18, 60),
+};
+
+// ---- 3D world --------------------------------------------------------------------------
+const scene3 = new THREE.Scene();
+scene3.fog = new THREE.Fog(0xbfe6ff, 90, 260);
+const camera = new THREE.PerspectiveCamera(65, W / H, 0.1, 900);
+const GRAD = (() => { const t = new THREE.DataTexture(new Uint8Array([110, 190, 255]), 3, 1, THREE.RedFormat); t.minFilter = t.magFilter = THREE.NearestFilter; t.needsUpdate = true; return t; })();
+const G = {
+  sph: new THREE.SphereGeometry(1, 18, 14), cyl: new THREE.CylinderGeometry(1, 1, 1, 16), box: new THREE.BoxGeometry(1, 1, 1),
+  cone: new THREE.ConeGeometry(1, 1, 14), hemi: new THREE.SphereGeometry(1, 18, 10, 0, Math.PI * 2, 0, Math.PI / 2),
+  tor: new THREE.TorusGeometry(1, 0.2, 8, 22), halfTor: new THREE.TorusGeometry(1, 0.22, 6, 12, Math.PI),
+  dode: new THREE.DodecahedronGeometry(1, 0), oct: new THREE.OctahedronGeometry(1, 0), taper: new THREE.CylinderGeometry(0.65, 1, 1, 14),
+  tri: new THREE.CylinderGeometry(1, 1, 1, 3),
+};
+const mats = new Map();
+function M(color) { let m = mats.get(color); if (!m) { m = new THREE.MeshToonMaterial({ color, gradientMap: GRAD }); mats.set(color, m); } return m; }
+const GLOW = c => new THREE.MeshBasicMaterial({ color: c });
+const OUT = new THREE.MeshBasicMaterial({ color: 0x23173d, side: THREE.BackSide });
+// part: one shape of a figure, with a cartoon ink outline (skipped on the cheap render).
+function part(parent, geo, color, x, y, z, sx, sy = sx, sz = sx, o = {}) {
+  const m = new THREE.Mesh(geo, o.mat || M(color));
+  m.position.set(x, y, z); m.scale.set(sx, sy, sz);
+  if (o.rx) m.rotation.x = o.rx; if (o.ry) m.rotation.y = o.ry; if (o.rz) m.rotation.z = o.rz;
+  m.castShadow = !CHEAP && o.shadow !== false;
+  if (!CHEAP && o.outline !== false) {
+    const t = o.ol || 0.035, ol = new THREE.Mesh(geo, OUT);
+    ol.scale.set(1 + t / sx, 1 + t / sy, 1 + t / sz); m.add(ol);
+  }
+  parent.add(m); return m;
+}
+
+// Lights and sky
+scene3.add(new THREE.HemisphereLight(0xcdeeff, 0x7aa04a, 1.6));
+const sun = new THREE.DirectionalLight(0xfff1d2, 2.4);
+sun.position.set(30, 55, 25); sun.castShadow = !CHEAP;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -40, right: 40, top: 40, bottom: -40, near: 1, far: 160 });
+sun.shadow.bias = -0.0008;
+scene3.add(sun, sun.target);
+{
+  const sky = new THREE.Mesh(new THREE.SphereGeometry(500, 32, 16), new THREE.ShaderMaterial({
+    side: THREE.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new THREE.Color(0x3a9cf0) }, bot: { value: new THREE.Color(0xd9f2ff) } },
+    vertexShader: 'varying float h; void main(){ h = normalize(position).y; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+    fragmentShader: 'uniform vec3 top; uniform vec3 bot; varying float h; void main(){ gl_FragColor = vec4(mix(bot, top, smoothstep(-0.05, 0.6, h)), 1.0); }',
+  }));
+  scene3.add(sky);
+}
+
+// Terrain: a grassy island with two hills and a temple platform, ringed by sand and sea.
+const ISLAND_R = 58, TEMPLE = { x: 0, z: -24, hw: 8.5, hd: 5.5, top: 1.6 };
+function groundH(x, z) {
+  const r = Math.hypot(x, z);
+  let h = 0.4 + 0.45 * Math.sin(x * 0.09 + 1) * Math.cos(z * 0.08) + 0.3 * Math.sin((x - z) * 0.05);
+  h += 2.6 * Math.exp(-((x - 27) ** 2 + (z - 4) ** 2) / 90) + 2.0 * Math.exp(-((x + 29) ** 2 + (z + 2) ** 2) / 70);
+  h = lerp(h, -2.6, smooth(50, 63, r));
+  const tx = Math.abs(x - TEMPLE.x), tz = Math.abs(z - TEMPLE.z);
+  if (tx < TEMPLE.hw + 1.2 && tz < TEMPLE.hd + 1.2) h = Math.max(h, TEMPLE.top - 0.55);
+  if (tx < TEMPLE.hw && tz < TEMPLE.hd) h = Math.max(h, TEMPLE.top);
+  return h;
+}
+const colliders = []; // {x, z, r, top}: columns, trunks and rocks block walking and burgers
+{
+  const geo = new THREE.PlaneGeometry(150, 150, 150, 150); geo.rotateX(-Math.PI / 2);
+  const pos = geo.attributes.position, cols = [];
+  const grass = new THREE.Color(0x76cf4f), grass2 = new THREE.Color(0x5fbb45), sand = new THREE.Color(0xf4dc98), c = new THREE.Color();
+  for (let i = 0; i < pos.count; i++) {
+    const x = pos.getX(i), z = pos.getZ(i), r = Math.hypot(x, z);
+    const tx = Math.abs(x - TEMPLE.x), tz = Math.abs(z - TEMPLE.z);
+    const inTemple = tx < TEMPLE.hw + 1.2 && tz < TEMPLE.hd + 1.2;
+    pos.setY(i, inTemple ? TEMPLE.top - 0.6 : groundH(x, z));
+    c.copy(grass).lerp(grass2, 0.5 + 0.5 * Math.sin(x * 0.3) * Math.sin(z * 0.27)).lerp(sand, smooth(47, 53, r));
+    cols.push(c.r, c.g, c.b);
+  }
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3)); geo.computeVertexNormals();
+  const ground = new THREE.Mesh(geo, new THREE.MeshToonMaterial({ vertexColors: true, gradientMap: GRAD }));
+  ground.receiveShadow = true; scene3.add(ground);
+  const sea = new THREE.Mesh(new THREE.CircleGeometry(600, 48), new THREE.MeshToonMaterial({ color: 0x2ec4d6, gradientMap: GRAD }));
+  sea.rotation.x = -Math.PI / 2; sea.position.y = -0.7; scene3.add(sea);
+  const foam = new THREE.Mesh(new THREE.RingGeometry(57, 60.5, 64), new THREE.MeshBasicMaterial({ color: 0xe9fbff, transparent: true, opacity: 0.75 }));
+  foam.rotation.x = -Math.PI / 2; foam.position.y = -0.62; scene3.add(foam);
+  for (const [x, z, s, c2] of [[-170, -160, 40, 0x7fb6a0], [190, -120, 55, 0x8cc0a8], [40, -260, 70, 0x9cc6b8], [-240, 60, 45, 0x86bca4]]) {
+    const isl = new THREE.Mesh(G.cone, M(c2)); isl.position.set(x, s * 0.35 - 1, z); isl.scale.set(s, s * 0.8, s); scene3.add(isl);
+  }
+}
+const statics = new THREE.Group(); scene3.add(statics);
+const MARBLE = 0xf3eee2, MARBLE2 = 0xd9d2c3;
+function column(x, z, hgt, broken) {
+  const gy = groundH(x, z), g = new THREE.Group(); g.position.set(x, gy, z);
+  part(g, G.box, MARBLE2, 0, 0.2, 0, 1.4, 0.4, 1.4, { outline: false });
+  part(g, G.cyl, MARBLE, 0, 0.4 + hgt / 2, 0, 0.5, hgt, 0.5, { outline: false });
+  for (let i = 0; i < 8; i++) { const a = i / 8 * Math.PI * 2; part(g, G.box, MARBLE2, Math.cos(a) * 0.48, 0.4 + hgt / 2, Math.sin(a) * 0.48, 0.08, hgt * 0.98, 0.08, { outline: false, ry: -a }); }
+  if (!broken) part(g, G.box, MARBLE2, 0, 0.55 + hgt, 0, 1.3, 0.3, 1.3, { outline: false });
+  else part(g, G.dode, MARBLE, 0.2, 0.45 + hgt, 0.1, 0.55, 0.3, 0.5, { outline: false });
+  g.traverse(m => { m.receiveShadow = true; }); statics.add(g);
+  colliders.push({ x, z, r: 0.75, top: gy + hgt + 0.7 });
+}
+{ // Temple of the island
+  const T = TEMPLE, base = new THREE.Group(); statics.add(base);
+  part(base, G.box, MARBLE2, T.x, T.top - 0.55, T.z, T.hw * 2 + 2.4, 1.1, T.hd * 2 + 2.4, { outline: false }).receiveShadow = true;
+  part(base, G.box, MARBLE, T.x, T.top - 0.25, T.z, T.hw * 2, 0.5, T.hd * 2, { outline: false }).receiveShadow = true;
+  const xs = [-7, -4.2, -1.4, 1.4, 4.2, 7];
+  for (const x of xs) { column(T.x + x, T.z + T.hd - 1, 5.6, false); if (Math.abs(x) > 5 || x === -1.4) column(T.x + x, T.z - T.hd + 1, 5.6, false); }
+  const roofY = T.top + 6.8;
+  part(base, G.box, MARBLE, T.x, roofY, T.z, T.hw * 2 + 0.6, 0.8, T.hd * 2 + 0.6, { outline: false });
+  part(base, G.box, 0x4f8fd6, T.x, roofY - 0.1, T.z + T.hd + 0.32, T.hw * 2 + 0.2, 0.4, 0.05, { outline: false });
+  const pedW = new THREE.Group(); pedW.position.set(T.x, roofY + 1.2, T.z); pedW.rotation.z = Math.PI / 2; base.add(pedW);
+  part(pedW, G.tri, MARBLE2, 0, 0, 0, 1.6, T.hw * 2 + 0.6, T.hd + 0.3, { ry: Math.PI / 2, outline: false });
+}
+for (const [x, z, h2] of [[-14, 6, 2.2], [-12, 10, 3.4], [15, -6, 1.4], [18, -10, 3], [-20, -14, 2.6], [8, 18, 1.8], [-6, 30, 2.8], [24, 24, 2.2], [-30, 22, 1.6], [32, -24, 3.2], [-38, -26, 2.4], [5, -40, 2], [36, 10, 1.4]]) column(x, z, h2, true);
+for (const [x, z, ry] of [[-22, 30, 0.4], [28, -32, 1.2], [-8, -6, 2.1]]) { // fallen columns
+  const g = new THREE.Group(); g.position.set(x, groundH(x, z) + 0.45, z); g.rotation.y = ry;
+  part(g, G.cyl, MARBLE, 0, 0, 0, 0.45, 4.2, 0.45, { rz: Math.PI / 2, outline: false }); statics.add(g);
+  colliders.push({ x: x + Math.cos(ry) * 1.2, z: z - Math.sin(ry) * 1.2, r: 0.8, top: g.position.y + 0.45 }, { x: x - Math.cos(ry) * 1.2, z: z + Math.sin(ry) * 1.2, r: 0.8, top: g.position.y + 0.45 });
+}
+for (const [x, z, s] of [[-24, 8, 1.1], [-30, -10, 1.3], [22, 14, 1.2], [30, -4, 1.4], [-16, -30, 1.2], [14, -30, 1.1], [-40, 4, 1.4], [40, -16, 1.2], [-10, 40, 1.3], [16, 38, 1.2], [-36, 30, 1], [38, 30, 1.1], [-44, -30, 1.2], [26, -42, 1.3], [0, 45, 1], [-26, 44, 1.1]]) {
+  const gy = groundH(x, z), g = new THREE.Group(); g.position.set(x, gy, z); g.scale.setScalar(s);
+  part(g, G.taper, 0x8a5a32, 0, 1.2, 0, 0.3, 2.4, 0.3, { outline: false });
+  part(g, G.cyl, 0x8a5a32, 0.35, 2.2, 0, 0.12, 1, 0.12, { rz: -0.7, outline: false });
+  for (const [bx, by, bz, br, c] of [[0, 3.3, 0, 1.5, 0x8fbf4a], [1.0, 2.9, 0.3, 1.1, 0x7aab3c], [-0.9, 3.0, -0.4, 1.15, 0x9ccc55], [0.2, 4.1, -0.2, 1.0, 0x86b845]]) part(g, G.sph, c, bx, by, bz, br, br * 0.85, br, { outline: false });
+  statics.add(g); colliders.push({ x, z, r: 0.5 * s, top: gy + 6 });
+}
+for (let i = 0; i < 26; i++) { // rocks and flower bushes: fixed pattern, not gameplay
+  const a = i * 2.399, r = 12 + (i * 7.3) % 38, x = Math.cos(a) * r, z = Math.sin(a) * r;
+  if (Math.abs(x - TEMPLE.x) < 11 && Math.abs(z - TEMPLE.z) < 8) continue;
+  const gy = groundH(x, z);
+  if (i % 2) { part(statics, G.dode, 0xa9a39a, x, gy + 0.2, z, 0.5 + (i % 3) * 0.2, 0.4, 0.6, { outline: false }); }
+  else {
+    part(statics, G.sph, 0x4fa83a, x, gy + 0.3, z, 0.7, 0.5, 0.7, { outline: false });
+    for (let k = 0; k < 4; k++) part(statics, G.sph, [0xff6fa8, 0xffd84a, 0xffffff, 0xff8a3a][(i + k) % 4], x + Math.cos(k * 1.6) * 0.5, gy + 0.6, z + Math.sin(k * 1.6) * 0.5, 0.12, 0.12, 0.12, { outline: false });
+  }
+}
+const clouds = [];
+for (let i = 0; i < 12; i++) {
+  const g = new THREE.Group(), a = i / 12 * Math.PI * 2;
+  g.position.set(Math.cos(a) * (60 + (i * 37) % 90), 38 + (i * 13) % 18, Math.sin(a) * (60 + (i * 53) % 90));
+  for (let k = 0; k < 5; k++) part(g, G.sph, 0xffffff, (k - 2) * 3.2, Math.sin(k * 2) * 1.2, Math.cos(k * 3) * 1.5, 3 + (k % 2) * 1.6, 2.4, 3, { outline: false, shadow: false });
+  scene3.add(g); clouds.push(g);
+}
+
+// ---- Figure builders ---------------------------------------------------------------------
+// People face +z. A person: legs, body, arms, a big cartoon head, hair or hat, extras.
+function makePerson(o) {
+  const g = new THREE.Group(), root = new THREE.Group(); g.add(root);
+  const sk = o.skin || 0xf2c29b;
+  const legL = new THREE.Group(), legR = new THREE.Group();
+  legL.position.set(0.17, 0.78, 0); legR.position.set(-0.17, 0.78, 0);
+  for (const L of [legL, legR]) {
+    part(L, G.cyl, o.pants, 0, -0.36, 0, 0.13, 0.72, 0.13);
+    part(L, G.sph, o.shoes || 0xf5f5f5, 0, -0.74, 0.07, 0.16, 0.11, 0.24); root.add(L);
+  }
+  part(root, G.sph, o.shirt, 0, 1.14, 0, 0.4, 0.47, 0.3);
+  part(root, G.cyl, o.pants, 0, 0.8, 0, 0.31, 0.16, 0.24);
+  if (o.tie) part(root, G.box, o.tie, 0, 1.2, 0.29, 0.08, 0.36, 0.04, { outline: false });
+  if (o.stripe) part(root, G.box, o.stripe, 0, 1.18, 0.27, 0.62, 0.1, 0.06, { outline: false });
+  const armL = new THREE.Group(), armR = new THREE.Group();
+  armL.position.set(0.44, 1.4, 0); armR.position.set(-0.44, 1.4, 0);
+  for (const A of [armL, armR]) {
+    part(A, G.cyl, o.sleeve || o.shirt, 0, -0.27, 0, 0.11, 0.54, 0.11);
+    part(A, G.sph, sk, 0, -0.6, 0, 0.13); root.add(A);
+  }
+  const head = new THREE.Group(); head.position.set(0, 1.98, 0); root.add(head);
+  part(head, G.sph, sk, 0, 0, 0, 0.43, 0.41, 0.41);
+  for (const s of [1, -1]) {
+    part(head, G.sph, 0xffffff, s * 0.15, 0.05, 0.33, 0.1, 0.12, 0.07, { outline: false });
+    part(head, G.sph, 0x1b1430, s * 0.15, 0.05, 0.39, 0.055, 0.07, 0.03, { outline: false });
+    part(head, G.sph, sk, s * 0.42, 0, 0, 0.08, 0.11, 0.07, { outline: false });
+  }
+  part(head, G.sph, sk, 0, -0.06, 0.41, 0.07, 0.06, 0.06, { outline: false });
+  let mouth = null;
+  if (o.mouth) mouth = part(head, G.sph, 0x3a0f14, 0, -0.19, 0.36, 0.15, 0.05, 0.06, { outline: false });
+  else part(head, G.halfTor, 0x7a2a2a, 0, -0.15, 0.36, 0.1, 0.08, 0.06, { rz: Math.PI, outline: false });
+  const hc = o.hairColor || 0x3b2414;
+  switch (o.hair) {
+    case 'spiky':
+      part(head, G.hemi, hc, 0, 0.08, -0.02, 0.45, 0.38, 0.45, { rx: -0.3 });
+      for (let i = 0; i < 6; i++) part(head, G.cone, hc, Math.sin(i * 1.1) * 0.25, 0.42, -0.1 + Math.cos(i * 1.7) * 0.2, 0.12, 0.3, 0.12, { rx: -0.4 + (i % 3) * 0.2, rz: (i - 2.5) * 0.18 });
+      break;
+    case 'bob':
+      part(head, G.hemi, hc, 0, 0.1, -0.03, 0.47, 0.4, 0.47, { rx: -0.25 });
+      part(head, G.sph, hc, 0, -0.08, -0.12, 0.47, 0.38, 0.36);
+      part(head, G.box, hc, 0, 0.28, 0.3, 0.6, 0.12, 0.14, { rx: 0.3, outline: false });
+      break;
+    case 'bun':
+      part(head, G.hemi, hc, 0, 0.08, -0.03, 0.45, 0.38, 0.45, { rx: -0.3 });
+      part(head, G.sph, hc, 0, 0.32, -0.34, 0.18);
+      break;
+    case 'bald':
+      for (const s of [1, -1]) part(head, G.sph, hc, s * 0.38, 0.02, -0.12, 0.12, 0.16, 0.2);
+      break;
+    default:
+      part(head, G.hemi, hc, 0, 0.1, -0.04, 0.45, 0.34, 0.45, { rx: -0.35 });
+  }
+  switch (o.hat) {
+    case 'hood': part(head, G.sph, o.hatColor, 0, -0.04, -0.2, 0.5, 0.52, 0.4); break;
+    case 'headphones':
+      part(head, G.tor, o.hatColor, 0, 0.06, -0.02, 0.47, 0.47, 0.6);
+      for (const s of [1, -1]) part(head, G.cyl, o.hatColor, s * 0.45, 0, 0, 0.15, 0.12, 0.15, { rz: Math.PI / 2 });
+      break;
+    case 'cap':
+      part(head, G.hemi, o.hatColor, 0, 0.1, 0, 0.46, 0.32, 0.46);
+      part(head, G.cyl, o.hatColor, 0, 0.12, 0.38, 0.3, 0.03, 0.26);
+      part(head, G.sph, 0xffffff, 0, 0.42, 0, 0.06, 0.04, 0.06, { outline: false });
+      break;
+    case 'beanie':
+      part(head, G.hemi, o.hatColor, 0, 0.08, 0, 0.47, 0.44, 0.47);
+      part(head, G.tor, 0xffffff, 0, 0.1, 0, 0.45, 0.45, 0.4, { rx: Math.PI / 2, outline: false });
+      part(head, G.sph, 0xffffff, 0, 0.55, 0, 0.11);
+      break;
+    case 'bucket':
+      part(head, G.taper, o.hatColor, 0, 0.32, 0, 0.36, 0.24, 0.36);
+      part(head, G.cyl, o.hatColor, 0, 0.2, 0, 0.62, 0.03, 0.62);
+      break;
+    case 'sweatband': part(head, G.tor, o.hatColor, 0, 0.17, 0, 0.42, 0.42, 0.5, { rx: Math.PI / 2 }); break;
+  }
+  for (const x of o.extras || []) {
+    if (x === 'glasses') { for (const s of [1, -1]) part(head, G.tor, 0x2a2a35, s * 0.15, 0.05, 0.41, 0.1, 0.1, 0.1, { outline: false }); part(head, G.box, 0x2a2a35, 0, 0.06, 0.42, 0.1, 0.03, 0.02, { outline: false }); }
+    if (x === 'shades') { for (const s of [1, -1]) part(head, G.box, 0x111118, s * 0.15, 0.06, 0.41, 0.2, 0.11, 0.05, { outline: false }); part(head, G.box, 0x111118, 0, 0.08, 0.42, 0.14, 0.03, 0.03, { outline: false }); }
+    if (x === 'mustache') { for (const s of [1, -1]) part(head, G.sph, o.hairColor || 0x2a1a10, s * 0.09, -0.11, 0.39, 0.11, 0.045, 0.05, { rz: s * 0.25, outline: false }); }
+  }
+  return { g, root, legL, legR, armL, armR, head, mouth };
+}
+const SKIN = [0xf2c29b, 0xe0a97c, 0xc68a5e, 0x8d5a3b, 0xf6d1b3];
+const HEROES = [
+  { name: 'Owen', skin: SKIN[0], shirt: 0xe23b3b, pants: 0x2c3e74, hair: 'spiky', hairColor: 0x6b3d1f, hat: 'hood', hatColor: 0xc92e2e, stripe: 0xffffff },
+  { name: 'Yoon', skin: SKIN[4], shirt: 0x8e4ad6, pants: 0x2a2433, shoes: 0xffd84a, hair: 'bob', hairColor: 0x1d1a22, hat: 'headphones', hatColor: 0x2ed6c4 },
+  { name: 'John Amoglian', skin: SKIN[1], shirt: 0x3cb04a, pants: 0xc9a86a, shoes: 0x5a3a22, hair: 'short', hairColor: 0x4a2e1a, hat: 'cap', hatColor: 0xff8a1f },
+];
+const ALLY_LOOKS = {
+  'Michael': { skin: SKIN[3], shirt: 0x2f7fe0, pants: 0x55606e, hair: 'short', hairColor: 0x15110f, hat: 'sweatband', hatColor: 0xffffff, stripe: 0xffd84a },
+  'Alex': { skin: SKIN[0], shirt: 0xf5c518, pants: 0x283a6a, hair: 'short', hairColor: 0x8a5a2a, hat: 'beanie', hatColor: 0x1aa39a },
+  'Landon': { skin: SKIN[1], shirt: 0xff7a2f, pants: 0x3a3a48, hair: 'spiky', hairColor: 0xf2d35a, extras: ['shades'] },
+  'Marnik': { skin: SKIN[2], shirt: 0x1fbfa6, pants: 0x6a4a2e, hair: 'short', hairColor: 0x2a1a10, hat: 'bucket', hatColor: 0xd8c08a },
+  'Mr. Wiederman': { skin: SKIN[0], shirt: 0x6f7380, pants: 0x4a4e58, shoes: 0x2a1a10, hair: 'bald', hairColor: 0xb9b9b9, extras: ['glasses', 'mustache'], tie: 0xc0303a },
+  'Miss Todd': { skin: SKIN[4], shirt: 0xf27ab0, pants: 0x6a3a7a, shoes: 0x7a2a4a, hair: 'bun', hairColor: 0x8a3b22, extras: ['glasses'] },
+};
+function makeOsmar() { // Osmar Marcos: a mini man in a navy suit with a big moustache and a big mouth
+  const o = makePerson({ skin: 0xe8b48a, shirt: 0x1f2d5a, pants: 0x1f2d5a, shoes: 0x1a1a1a, hair: 'short', hairColor: 0x161616, extras: ['mustache'], tie: 0xe23b3b, mouth: true });
+  o.g.scale.setScalar(0.36); return o;
+}
+function makeBurger(s) {
+  const g = new THREE.Group(); g.scale.setScalar(s);
+  part(g, G.sph, 0xd98f3a, 0, -0.1, 0, 0.32, 0.1, 0.32, { outline: false, shadow: false });
+  part(g, G.cyl, 0x5a2e1a, 0, -0.02, 0, 0.34, 0.09, 0.34, { outline: false, shadow: false });
+  part(g, G.box, 0xffcf3a, 0, 0.03, 0, 0.5, 0.025, 0.5, { ry: 0.78, outline: false, shadow: false });
+  part(g, G.cyl, 0x5cc23a, 0, 0.06, 0, 0.37, 0.035, 0.37, { outline: false, shadow: false });
+  part(g, G.hemi, 0xe39a42, 0, 0.08, 0, 0.32, 0.22, 0.32, { outline: false, shadow: false });
+  for (let i = 0; i < 3; i++) part(g, G.sph, 0xfff6dc, Math.cos(i * 2.1) * 0.15, 0.26, Math.sin(i * 2.1) * 0.15, 0.035, 0.02, 0.05, { outline: false, shadow: false });
+  return g;
+}
+// Monsters
+function makeHarpy() {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body); body.scale.setScalar(1.2);
+  part(body, G.sph, 0x7b3f7a, 0, 0, 0, 0.42, 0.52, 0.36);
+  part(body, G.sph, 0xb97ab8, 0, -0.05, 0.18, 0.3, 0.38, 0.22, { outline: false });
+  part(body, G.sph, 0xcbb89c, 0, 0.62, 0.08, 0.27);
+  for (let i = 0; i < 6; i++) part(body, G.cone, 0x3a1d3a, Math.sin(i) * 0.15, 0.78 + (i % 2) * 0.05, -0.12 - (i % 3) * 0.05, 0.08, 0.45, 0.08, { rx: -1.2 - (i % 3) * 0.2, rz: (i - 2.5) * 0.25 });
+  for (const s of [1, -1]) part(body, G.sph, 0xffe94a, s * 0.1, 0.66, 0.3, 0.05, 0.04, 0.03, { mat: GLOW(0xffe94a), outline: false });
+  part(body, G.cone, 0xff9a2a, 0, 0.58, 0.34, 0.06, 0.18, 0.06, { rx: Math.PI / 2 });
+  const wings = [];
+  for (const s of [1, -1]) {
+    const w = new THREE.Group(); w.position.set(s * 0.32, 0.25, -0.05); body.add(w); wings.push(w);
+    part(w, G.box, 0x5a2d5a, s * 0.7, 0, 0, 1.4, 0.06, 0.55);
+    part(w, G.box, 0x8d4f8c, s * 1.5, -0.02, -0.15, 0.6, 0.05, 0.75, { ry: s * 0.3 });
+    for (let k = 0; k < 3; k++) part(w, G.box, 0x3a1d3a, s * (1.65 + k * 0.1), -0.03, -0.55 + k * 0.25, 0.5, 0.04, 0.12, { ry: s * 0.5 });
+  }
+  for (const s of [1, -1]) { part(body, G.cyl, 0xe0b23a, s * 0.14, -0.6, 0, 0.05, 0.3, 0.05); for (let k = -1; k <= 1; k++) part(body, G.cone, 0x222222, s * 0.14 + k * 0.05, -0.8, 0.06, 0.03, 0.14, 0.03, { rx: 2.6 }); }
+  for (let k = -1; k <= 1; k++) part(body, G.box, 0x5a2d5a, k * 0.12, -0.35, -0.42, 0.1, 0.04, 0.5, { rx: -0.6 });
+  return { g, body, wings };
+}
+function makeMinotaur() {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body); body.scale.setScalar(1.3);
+  const fur = 0x7a4a26, skin = 0xa8683a;
+  const legs = [];
+  for (const s of [1, -1]) {
+    const L = new THREE.Group(); L.position.set(s * 0.28, 0.95, 0); body.add(L); legs.push(L);
+    part(L, G.cyl, fur, 0, -0.45, 0, 0.2, 0.9, 0.2);
+    part(L, G.cyl, 0x222222, 0, -0.92, 0.04, 0.2, 0.14, 0.24);
+  }
+  part(body, G.box, 0xb8312f, 0, 0.92, 0.05, 0.7, 0.35, 0.5);
+  part(body, G.box, 0xe0b23a, 0, 1.08, 0.05, 0.72, 0.08, 0.52, { outline: false });
+  part(body, G.sph, skin, 0, 1.55, 0, 0.62, 0.62, 0.45);
+  part(body, G.sph, 0xc9844a, 0, 1.55, 0.22, 0.45, 0.4, 0.28, { outline: false });
+  const arms = [];
+  for (const s of [1, -1]) {
+    const A = new THREE.Group(); A.position.set(s * 0.68, 1.85, 0); body.add(A); arms.push(A);
+    part(A, G.cyl, skin, 0, -0.38, 0, 0.17, 0.76, 0.17);
+    part(A, G.sph, fur, 0, -0.85, 0, 0.21);
+    part(A, G.tor, 0xe0b23a, 0, -0.62, 0, 0.18, 0.18, 0.4, { rx: Math.PI / 2, outline: false });
+  }
+  const head = new THREE.Group(); head.position.set(0, 2.32, 0.12); body.add(head);
+  part(head, G.sph, fur, 0, 0, 0, 0.36, 0.34, 0.38);
+  part(head, G.box, 0xc9844a, 0, -0.1, 0.34, 0.36, 0.24, 0.24);
+  for (const s of [1, -1]) {
+    part(head, G.sph, 0x2a1408, s * 0.08, -0.08, 0.47, 0.04, 0.05, 0.02, { outline: false });
+    part(head, G.cone, 0xf4ecd8, s * 0.48, 0.24, 0, 0.09, 0.5, 0.09, { rz: s * -1.15 });
+    part(head, G.cone, 0xf4ecd8, s * 0.7, 0.48, 0, 0.06, 0.26, 0.06, { rz: s * -0.2 });
+    part(head, G.sph, fur, s * 0.36, 0.06, -0.05, 0.14, 0.07, 0.1);
+    part(head, G.sph, 0xff2a2a, s * 0.16, 0.1, 0.3, 0.06, 0.04, 0.03, { mat: GLOW(0xff3a2a), outline: false });
+  }
+  part(head, G.tor, 0xe0b23a, 0, -0.24, 0.48, 0.08, 0.08, 0.1, { outline: false });
+  return { g, body, legs, arms, head };
+}
+function makeCyclops() {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  const skin = 0xa7b97c, tunic = 0x8a6a3e;
+  const legs = [];
+  for (const s of [1, -1]) {
+    const L = new THREE.Group(); L.position.set(s * 0.45, 1.3, 0); body.add(L); legs.push(L);
+    part(L, G.cyl, skin, 0, -0.62, 0, 0.27, 1.25, 0.27);
+    part(L, G.sph, 0x6a4a2a, 0, -1.25, 0.1, 0.3, 0.16, 0.4);
+  }
+  part(body, G.sph, tunic, 0, 1.6, 0, 0.95, 0.75, 0.75);
+  part(body, G.sph, skin, 0, 2.35, 0, 0.85, 0.75, 0.68);
+  part(body, G.cyl, 0x5a4428, 0, 2.3, 0, 0.88, 0.12, 0.72, { rz: 0.6, outline: false });
+  const arms = [];
+  for (const s of [1, -1]) {
+    const A = new THREE.Group(); A.position.set(s * 0.95, 2.75, 0); body.add(A); arms.push(A);
+    part(A, G.cyl, skin, 0, -0.6, 0, 0.22, 1.2, 0.22);
+    part(A, G.sph, skin, 0, -1.3, 0, 0.3);
+  }
+  const head = new THREE.Group(); head.position.set(0, 3.45, 0.1); body.add(head);
+  part(head, G.sph, skin, 0, 0, 0, 0.62, 0.58, 0.55);
+  part(head, G.sph, 0xffffff, 0, 0.1, 0.42, 0.28, 0.28, 0.18);
+  part(head, G.sph, 0x2a5aa8, 0, 0.1, 0.57, 0.14, 0.14, 0.05, { outline: false });
+  part(head, G.sph, 0x111111, 0, 0.1, 0.61, 0.07, 0.07, 0.03, { outline: false });
+  part(head, G.box, 0x3a2a1a, 0, 0.42, 0.45, 0.55, 0.08, 0.1, { outline: false });
+  part(head, G.box, 0x3a0f14, 0, -0.28, 0.45, 0.34, 0.1, 0.08, { outline: false });
+  for (const s of [1, -1]) part(head, G.cone, 0xffffff, s * 0.1, -0.24, 0.5, 0.04, 0.1, 0.04, { rx: Math.PI, outline: false });
+  part(head, G.cone, 0x3a2a1a, 0, 0.62, 0, 0.1, 0.25, 0.1);
+  const rock = part(arms[0], G.dode, 0x8d8680, 0, -1.55, 0.25, 0.55);
+  rock.visible = false;
+  return { g, body, legs, arms, head, rock };
+}
+function makeGorgon() {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body); body.scale.setScalar(1.15);
+  const scale = 0x3f9a4a, belly = 0xc8d36a, skin = 0x9ccf88;
+  const tail = [];
+  for (let i = 0; i < 7; i++) { const r = 0.34 - i * 0.035; tail.push(part(body, G.sph, i % 2 ? scale : 0x4fb05a, 0, r, -i * 0.42, r * 1.1, r, r * 1.2)); }
+  part(body, G.sph, scale, 0, 0.55, 0.05, 0.36, 0.5, 0.36);
+  part(body, G.sph, skin, 0, 1.25, 0, 0.32, 0.42, 0.25);
+  part(body, G.sph, 0xc9963a, 0, 1.38, 0.05, 0.34, 0.2, 0.27);
+  part(body, G.sph, belly, 0, 0.55, 0.2, 0.25, 0.38, 0.18, { outline: false });
+  const arms = [];
+  for (const s of [1, -1]) {
+    const A = new THREE.Group(); A.position.set(s * 0.34, 1.5, 0); body.add(A); arms.push(A);
+    part(A, G.cyl, skin, 0, -0.25, 0, 0.08, 0.5, 0.08); part(A, G.sph, skin, 0, -0.52, 0, 0.1);
+  }
+  const head = new THREE.Group(); head.position.set(0, 1.95, 0.05); body.add(head);
+  part(head, G.sph, skin, 0, 0, 0, 0.3, 0.32, 0.29);
+  const eyes = [];
+  for (const s of [1, -1]) eyes.push(part(head, G.sph, 0xfff04a, s * 0.11, 0.04, 0.25, 0.07, 0.05, 0.04, { mat: GLOW(0xfff04a), outline: false }));
+  const snakes = [];
+  for (let i = 0; i < 9; i++) {
+    const a = i / 9 * Math.PI * 2, sn = new THREE.Group(); sn.position.set(Math.cos(a) * 0.22, 0.2, Math.sin(a) * 0.2 - 0.04);
+    sn.rotation.set(Math.sin(a) * 0.8 - 0.2, 0, -Math.cos(a) * 0.9); head.add(sn); snakes.push(sn);
+    part(sn, G.cyl, i % 2 ? 0x2f8a3a : 0x56b84a, 0, 0.22, 0, 0.05, 0.44, 0.05);
+    part(sn, G.sph, 0x2f8a3a, 0, 0.46, 0.04, 0.08, 0.06, 0.1);
+    part(sn, G.sph, 0xff3a2a, 0, 0.49, 0.12, 0.02, 0.02, 0.02, { outline: false });
+  }
+  return { g, body, tail, arms, head, eyes, snakes };
+}
+function makeHydra(n) {
+  const g = new THREE.Group(), body = new THREE.Group(); g.add(body);
+  const sk = 0x2f8f86, bel = 0xd9c97a;
+  part(body, G.sph, sk, 0, 2.6, 0, 3, 2.3, 3.5);
+  part(body, G.sph, bel, 0, 2.1, 1.2, 2.3, 1.7, 2.4, { outline: false });
+  for (let i = 0; i < 7; i++) part(body, G.cone, 0xe0b23a, 0, 4.8 - i * 0.1, 1.8 - i * 0.9, 0.35, 0.9, 0.35);
+  for (const [sx, sz] of [[1, 1], [-1, 1], [1, -1], [-1, -1]]) {
+    part(body, G.cyl, sk, sx * 2.1, 0.8, sz * 2, 0.6, 1.6, 0.6);
+    for (let k = -1; k <= 1; k++) part(body, G.cone, 0xf4ecd8, sx * 2.1 + k * 0.25, 0.1, sz * 2 + 0.6, 0.1, 0.3, 0.1, { rx: Math.PI / 2 });
+  }
+  part(body, G.cone, sk, 0, 1.8, -5, 1.2, 3.5, 1.2, { rx: -1.4 });
+  const heads = [];
+  for (let i = 0; i < n; i++) {
+    const neck = [];
+    for (let k = 0; k < 8; k++) neck.push(part(g, G.sph, k % 2 ? sk : 0x3aa398, 0, 0, 0, 0.62 - k * 0.025));
+    const hg = new THREE.Group(); g.add(hg);
+    const skull = [part(hg, G.sph, sk, 0, 0, 0, 0.75, 0.6, 0.85), part(hg, G.box, 0x3aa398, 0, -0.12, 0.85, 0.7, 0.4, 0.9)];
+    const jaw = part(hg, G.box, bel, 0, -0.42, 0.75, 0.6, 0.16, 0.8);
+    for (const s of [1, -1]) {
+      part(hg, G.sph, 0xffe94a, s * 0.32, 0.22, 0.55, 0.13, 0.11, 0.08, { mat: GLOW(0xffe94a), outline: false });
+      part(hg, G.cone, 0xf4ecd8, s * 0.35, 0.55, -0.3, 0.12, 0.6, 0.12, { rx: -0.8 });
+      for (let k = 0; k < 3; k++) part(hg, G.cone, 0xffffff, s * 0.25, -0.34, 0.6 + k * 0.32, 0.05, 0.16, 0.05, { rx: Math.PI, outline: false });
+    }
+    heads.push({ g: hg, neck, skull, jaw, i });
+  }
+  return { g, body, heads };
+}
+function makeBomb() {
+  const g = new THREE.Group();
+  part(g, G.sph, 0x23232e, 0, 0, 0, 0.32);
+  part(g, G.cyl, 0x8a7a5a, 0, 0.36, 0, 0.05, 0.16, 0.05, { outline: false });
+  part(g, G.sph, 0xffd84a, 0, 0.48, 0, 0.08, 0.08, 0.08, { mat: GLOW(0xffcc33), outline: false });
+  return g;
+}
+function makeShake() { // milkshake pickup
+  const g = new THREE.Group();
+  part(g, G.taper, 0xffffff, 0, 0, 0, 0.22, 0.5, 0.22, { rx: Math.PI });
+  part(g, G.sph, 0xffa3c9, 0, 0.3, 0, 0.24, 0.16, 0.24);
+  part(g, G.sph, 0xd2202f, 0, 0.47, 0, 0.07);
+  part(g, G.cyl, 0x3aa0ff, 0.08, 0.5, 0, 0.025, 0.5, 0.025, { rz: -0.3, outline: false });
+  return g;
+}
+
+// ---- Groups by scene ----------------------------------------------------------------------
+const titleGroup = new THREE.Group(); scene3.add(titleGroup);
+const entityGroup = new THREE.Group(); scene3.add(entityGroup);
+let figuresGroup = null, figureLabels = [];
+const titleHeroes = HEROES.map((h, i) => {
+  const p = makePerson(h); p.g.scale.setScalar(0.8);
+  p.g.position.set((i - 1) * 2.6, groundH((i - 1) * 2.6, 30), 30); titleGroup.add(p.g); return p;
+});
+const titleRing = part(titleGroup, G.tor, 0xffd84a, 0, 0, 30, 0.75, 0.75, 0.5, { rx: Math.PI / 2, mat: GLOW(0xffd84a), outline: false });
+const titleOsmar = makeOsmar(); titleOsmar.g.scale.setScalar(0.5);
+{
+  const x = -4.9, z = 31.6, gy = groundH(x, z);
+  part(titleGroup, G.cyl, MARBLE, x, gy + 0.3, z, 0.35, 0.6, 0.35, { outline: false });
+  titleOsmar.g.position.set(x, gy + 0.6, z); titleGroup.add(titleOsmar.g);
+}
+function buildFigures() {
+  figuresGroup = new THREE.Group(); scene3.add(figuresGroup); figureLabels = [];
+  const people = [...HEROES.map(h => [h.name, makePerson(h), 0.8]), ['Osmar Marcos', makeOsmar(), 0.36], ...Object.keys(ALLY_LOOKS).map(n => [n, makePerson(ALLY_LOOKS[n]), 0.8])];
+  people.forEach(([name, p, s], i) => {
+    const x = (i - (people.length - 1) / 2) * 1.75, z = 34 + (i % 2) * 0.6, y = groundH(x, z);
+    p.g.scale.setScalar(s); p.g.position.set(x, y, z); figuresGroup.add(p.g);
+    figureLabels.push({ name, pos: new V3(x, y - 0.25, z) });
+  });
+  const mons = [['Harpy', makeHarpy(), 2.2], ['Minotaur', makeMinotaur(), 0], ['Cyclops', makeCyclops(), 0], ['Gorgon', makeGorgon(), 0]];
+  mons.forEach(([name, m, lift], i) => {
+    const x = -15 + i * 5.2, z = 26, y = groundH(x, z) + lift;
+    m.g.position.set(x, y, z); figuresGroup.add(m.g);
+    figureLabels.push({ name, pos: new V3(x, groundH(x, z) - 0.25, z + 1.2) });
+  });
+  const hy = makeHydra(5); hy.g.scale.setScalar(0.55);
+  const hx = 12.5, hz = 22, hgy = groundH(hx, hz); hy.g.position.set(hx, hgy, hz); figuresGroup.add(hy.g);
+  hy.heads.forEach((h, i) => poseHydraHead(hy, h, i, 5, 0, false));
+  figureLabels.push({ name: 'The Hydra (boss)', pos: new V3(hx, hgy - 0.25, hz + 3) });
+}
+
+// ---- Game state -------------------------------------------------------------------------
+let scene, state, P, heroPick = 0, vtime = 0;
+const monsters = [], shots = [], bombs = [], pickups = [], particles = [], allies = [], pops = [], rings = [];
+function clearEntities() {
+  while (entityGroup.children.length) entityGroup.remove(entityGroup.children[0]);
+  for (const a of [monsters, shots, bombs, pickups, particles, allies, pops, rings]) a.length = 0;
+}
+const OS_HOLD = { x: -0.62, y: 1.3, z: 0.5, s: 0.42 }; // where the hero holds Osmar (local, before the hero's 0.8 scale)
+function makePlayer() {
+  const look = makePerson(HEROES[heroPick]); look.g.scale.setScalar(0.8);
+  const os = makeOsmar(); os.g.position.set(OS_HOLD.x, OS_HOLD.y, OS_HOLD.z); os.g.scale.setScalar(OS_HOLD.s); look.root.add(os.g);
+  look.armL.rotation.x = look.armR.rotation.x = -1.15; look.armL.rotation.z = -0.45; look.armR.rotation.z = -0.3;
+  entityGroup.add(look.g);
+  return { pos: new V3(0, groundH(0, 26), 26), vy: 0, yaw: Math.PI, pitch: 0.12, hp: tune.player_hp, maxHp: tune.player_hp, sc: 1, scTarget: 1,
+    onGround: true, fireCd: 0, meter: 0, inv: 0, slow: 0, stomp: null, walk: 0, moving: false, mouthT: 0, look, os, name: HEROES[heroPick].name, vel: new V3() };
+}
+function reset() {
+  seed = Number(params.get('seed')) || CONFIG.seed;
+  clearEntities();
+  state = { t: 0, score: 0, gained: '', level: 1, phase: 'fight', toSpawn: [], spawnCd: 1.5, interT: 0, banner: null, kills: 0, shake: 0, hurt: 0, hint: 14, hydra: null };
+  P = makePlayer();
+  startLevel(1);
+}
+function startGame() { reset(); scene = 'play'; events.push({ type: 'start', hero: HEROES[heroPick].name }); }
+
+// Camera rig: over the right shoulder, pulled back as the hero grows.
+function camRig(p) {
+  const cp = Math.cos(p.pitch), fwd = new V3(Math.sin(p.yaw) * cp, Math.sin(p.pitch), Math.cos(p.yaw) * cp);
+  const right = new V3(-Math.cos(p.yaw), 0, Math.sin(p.yaw));
+  const pivot = p.pos.clone().add(new V3(0, 2.0 * p.sc, 0)).addScaledVector(right, 1.25 * p.sc);
+  const pos = pivot.clone().addScaledVector(fwd, -4.3 * p.sc);
+  pos.y = Math.max(pos.y, groundH(pos.x, pos.z) + 0.4);
+  return { pos, fwd, right, pivot };
+}
+
+// ---- Levels -----------------------------------------------------------------------------
+const INTRO_NAMES = { harpy: 'Harpy', minotaur: 'Minotaur', cyclops: 'Cyclops', gorgon: 'Gorgon', hydra: 'Hydra' };
+function startLevel(n) {
+  const L = LEVELS[n - 1];
+  state.level = n; state.phase = 'fight';
+  const q = [];
+  for (const k in L.spawns) for (let i = 0; i < L.spawns[k]; i++) q.push(k);
+  for (let i = q.length - 1; i > 0; i--) { const j = Math.floor(rng() * (i + 1)); [q[i], q[j]] = [q[j], q[i]]; }
+  state.toSpawn = q; state.spawnCd = 1.2;
+  state.banner = { title: n === LEVELS.length ? 'FINAL LEVEL' : `LEVEL ${n}`, sub: L.intro, t: 3.6 };
+  events.push({ type: 'level', level: n });
+}
+function levelClear() {
+  const n = state.level;
+  if (n >= LEVELS.length) {
+    state.gained = `Olympus is saved! ${P.name}, Osmar and the squad beat the Hydra`;
+    state.score = state.kills; scene = 'results'; unlock(); sfx.level(); events.push({ type: 'win' }); return;
+  }
+  state.phase = 'interlude'; state.interT = tune.interlude_time;
+  P.scTarget = 1 + tune.grow_per_level * n;
+  P.maxHp = tune.player_hp + tune.hp_per_level * n; P.hp = P.maxHp;
+  const names = LEVELS[n - 1].recruits;
+  names.forEach((nm, i) => addAlly(nm, i));
+  state.banner = { title: `LEVEL ${n} CLEAR!`, sub: `You grew bigger!${names.length ? ' ' + names.join(' and ') + (names.length > 1 ? ' join' : ' joins') + ' the squad!' : ''}`, t: tune.interlude_time };
+  sfx.level(); events.push({ type: 'clear', level: n });
+}
+function updateLevel(dt) {
+  if (state.phase === 'fight') {
+    state.spawnCd -= dt;
+    if (state.toSpawn.length && monsters.length < tune.max_alive && state.spawnCd <= 0) {
+      spawnMonster(state.toSpawn.shift()); state.spawnCd = tune.spawn_interval;
+    }
+    if (!state.toSpawn.length && !monsters.length) levelClear();
+  } else if (state.phase === 'interlude') {
+    state.interT -= dt;
+    if (state.interT <= 0) startLevel(state.level + 1);
+  }
+}
+
+// ---- Monsters ---------------------------------------------------------------------------
+const MONSTER = {
+  harpy: { r: 0.95, ch: 0, make: makeHarpy },
+  minotaur: { r: 1.15, ch: 1.9, make: makeMinotaur },
+  cyclops: { r: 1.6, ch: 2.6, make: makeCyclops },
+  gorgon: { r: 0.9, ch: 1.4, make: makeGorgon },
+};
+function hpScale() { return 1 + tune.monster_hp_per_level * (state.level - 1); }
+function spawnMonster(kind, at) {
+  if (kind === 'hydra') return spawnHydra();
+  const a = rng() * Math.PI * 2, d = 44 + rng() * 6;
+  const pos = at ? at.clone() : new V3(Math.cos(a) * d, 0, Math.sin(a) * d);
+  if (!at) pos.y = groundH(pos.x, pos.z) + (kind === 'harpy' ? 9 : 0);
+  const def = MONSTER[kind], look = def.make(), hp = tune[kind + '_hp'] * hpScale();
+  entityGroup.add(look.g);
+  const m = { kind, pos, vel: new V3(), yaw: 0, hp, maxHp: hp, r: def.r, ch: def.ch, look, st: 'move', stT: 0, cd: 1 + rng() * 1.5, hitT: 0, phase: rng() * 6.28, hitSet: new Set(), dir: new V3(), walk: 0 };
+  monsters.push(m); burst(m.pos.clone().add(new V3(0, def.ch, 0)), 0xb48ad6, 12, 4);
+  return m;
+}
+function spawnHydra() {
+  const n = tune.hydra_heads, look = makeHydra(n), hp = tune.hydra_head_hp * hpScale();
+  const pos = new V3(0, groundH(0, -4), -4);
+  entityGroup.add(look.g);
+  const m = { kind: 'hydra', pos, vel: new V3(), yaw: 0, hp: hp * n, maxHp: hp * n, r: 3.2, ch: 2.6, look, st: 'move', stT: 0, cd: 2, hitT: 0, phase: 0, hitSet: new Set(), dir: new V3(), walk: 0,
+    heads: look.heads.map((h, i) => ({ i, hp, maxHp: hp, alive: true, cd: 1.5 + i * 0.6, pos: new V3(), hitT: 0, droop: 0 })), spawnCd: 6 };
+  monsters.push(m); state.hydra = m; sfx.roar(); state.shake = 1;
+  updateHydraHeads(m, 0);
+  return m;
+}
+function targets() {
+  const t = [];
+  if (P.hp > 0) t.push({ ref: P, pos: P.pos, r: 0.55 * P.sc, ch: 1.1 * P.sc, player: true });
+  for (const a of allies) if (a.down <= 0 && !a.arriving) t.push({ ref: a, pos: a.pos, r: 0.5, ch: 1.0, player: false });
+  return t;
+}
+function nearestTarget(pos) {
+  let best = null, bd = 1e9;
+  for (const t of targets()) { const d = Math.hypot(t.pos.x - pos.x, t.pos.z - pos.z) * (t.player ? 0.85 : 1); if (d < bd) { bd = d; best = t; } }
+  return best;
+}
+function damageTarget(t, dmg, from) {
+  if (t.player) {
+    if (P.inv > 0 || P.stomp) return;
+    P.hp -= dmg; P.inv = tune.invuln_time; state.hurt = 0.4; state.shake = Math.max(state.shake, 0.5); sfx.hurt();
+    if (from) { const k = new V3(P.pos.x - from.x, 0, P.pos.z - from.z).normalize().multiplyScalar(6); P.vel.add(k); }
+    if (P.hp <= 0) { P.hp = 0; state.gained = `${P.name} fell on level ${state.level}`; state.score = state.kills; scene = 'over'; unlock(); events.push({ type: 'over', level: state.level }); }
+  } else {
+    const a = t.ref; a.hp -= dmg;
+    if (a.hp <= 0) { a.hp = 0; a.down = tune.ally_revive; pop(a.pos.clone().add(new V3(0, 2, 0)), `${a.name} is down!`, '#ffb0b0'); }
+  }
+}
+function faceTo(m, x, z, dt, rate = 6) {
+  const want = Math.atan2(x - m.pos.x, z - m.pos.z);
+  let d = want - m.yaw; d = Math.atan2(Math.sin(d), Math.cos(d));
+  m.yaw += clamp(d, -rate * dt, rate * dt);
+}
+function moveGround(m, vx, vz, dt) {
+  m.pos.x += vx * dt; m.pos.z += vz * dt;
+  pushOut(m.pos, m.r * 0.8);
+  m.pos.y = groundH(m.pos.x, m.pos.z);
+}
+function pushOut(pos, r) {
+  for (const c of colliders) {
+    if (pos.y > c.top) continue;
+    const dx = pos.x - c.x, dz = pos.z - c.z, d = Math.hypot(dx, dz), m = c.r + r;
+    if (d < m && d > 0.0001) { pos.x = c.x + dx / d * m; pos.z = c.z + dz / d * m; }
+  }
+  const rr = Math.hypot(pos.x, pos.z); if (rr > 54) { pos.x *= 54 / rr; pos.z *= 54 / rr; }
+}
+function updateMonsters(dt) {
+  for (const m of monsters) {
+    m.stT += dt; m.cd -= dt; m.hitT = Math.max(0, m.hitT - dt);
+    const T = nearestTarget(m.pos);
+    if (m.kind === 'hydra') { updateHydra(m, dt, T); continue; }
+    if (!T) continue;
+    const dx = T.pos.x - m.pos.x, dz = T.pos.z - m.pos.z, dist = Math.hypot(dx, dz) || 0.001;
+    if (m.kind === 'harpy') {
+      if (m.st === 'move') {
+        const a = state.t * 0.7 + m.phase, want = new V3(T.pos.x + Math.cos(a) * 9, T.pos.y + 6 + Math.sin(a * 1.3), T.pos.z + Math.sin(a) * 9);
+        const v = want.sub(m.pos); const l = v.length();
+        if (l > 0.1) m.pos.addScaledVector(v, Math.min(1, tune.harpy_speed * dt / l));
+        faceTo(m, T.pos.x, T.pos.z, dt);
+        if (m.cd <= 0 && dist < 18) { m.st = 'swoop'; m.stT = 0; m.aim = T.pos.clone().add(new V3(0, T.ch, 0)); m.hitSet.clear(); sfx.hit(); }
+      } else if (m.st === 'swoop') {
+        const v = m.aim.clone().sub(m.pos), l = v.length();
+        m.pos.addScaledVector(v, Math.min(1, tune.harpy_speed * 2.4 * dt / Math.max(l, 0.01)));
+        contactHits(m, 1.2, tune.harpy_damage);
+        if (l < 0.6 || m.stT > 1.8) { m.st = 'rise'; m.stT = 0; }
+      } else if (m.st === 'rise') {
+        m.pos.y += 6 * dt; m.pos.x -= Math.sin(m.yaw) * 4 * dt; m.pos.z -= Math.cos(m.yaw) * 4 * dt;
+        if (m.stT > 0.9) { m.st = 'move'; m.cd = 2.2 + rng() * 1.8; }
+      }
+      const gh = groundH(m.pos.x, m.pos.z) + 0.8; if (m.pos.y < gh) m.pos.y = gh;
+      const rr = Math.hypot(m.pos.x, m.pos.z); if (rr > 60) { m.pos.x *= 60 / rr; m.pos.z *= 60 / rr; }
+    } else if (m.kind === 'minotaur') {
+      if (m.st === 'move') {
+        faceTo(m, T.pos.x, T.pos.z, dt, 4);
+        moveGround(m, dx / dist * tune.minotaur_speed, dz / dist * tune.minotaur_speed, dt); m.walk += dt * 6;
+        if (dist < 16 && m.cd <= 0) { m.st = 'wind'; m.stT = 0; sfx.roar(); }
+      } else if (m.st === 'wind') {
+        faceTo(m, T.pos.x, T.pos.z, dt, 8);
+        m.dir.set(Math.sin(m.yaw), 0, Math.cos(m.yaw));
+        if (m.stT > 0.75) { m.st = 'charge'; m.stT = 0; m.hitSet.clear(); }
+      } else if (m.st === 'charge') {
+        const before = m.pos.clone();
+        moveGround(m, m.dir.x * tune.minotaur_charge_speed, m.dir.z * tune.minotaur_charge_speed, dt); m.walk += dt * 16;
+        contactHits(m, 1.5, tune.minotaur_damage);
+        const moved = Math.hypot(m.pos.x - before.x, m.pos.z - before.z);
+        if (moved < tune.minotaur_charge_speed * dt * 0.5) { m.st = 'stun'; m.stT = 0; burst(m.pos.clone().add(new V3(0, 2.6, 0)), 0xffe94a, 8, 3); }
+        else if (m.stT > 1.1) { m.st = 'rest'; m.stT = 0; }
+      } else if (m.st === 'stun' || m.st === 'rest') {
+        if (m.stT > (m.st === 'stun' ? 1.6 : 0.9)) { m.st = 'move'; m.cd = 1.8 + rng(); }
+      }
+    } else if (m.kind === 'cyclops') {
+      faceTo(m, T.pos.x, T.pos.z, dt, 3);
+      if (m.st === 'move') {
+        const sp = 2.2, want = dist > 22 ? 1 : dist < 12 ? -0.7 : 0;
+        if (want) { moveGround(m, dx / dist * sp * want, dz / dist * sp * want, dt); m.walk += dt * 4; }
+        if (m.cd <= 0 && dist < 34) { m.st = 'throw'; m.stT = 0; m.look.rock.visible = true; }
+      } else if (m.st === 'throw') {
+        if (m.stT > 0.9) {
+          m.look.rock.visible = false; m.st = 'move'; m.cd = tune.cyclops_throw_interval * (0.85 + rng() * 0.3);
+          const from = m.pos.clone().add(new V3(Math.sin(m.yaw) * 0.6, 4.6, Math.cos(m.yaw) * 0.6));
+          const vel = T.ref.vel || new V3(), tf = clamp(dist / 15, 1, 1.9);
+          const land = T.pos.clone().addScaledVector(vel, tf * 0.5); land.y = groundH(land.x, land.z);
+          const g = 20, v = new V3((land.x - from.x) / tf, (land.y - from.y + 0.5 * g * tf * tf) / tf, (land.z - from.z) / tf);
+          const mesh = new THREE.Group(); part(mesh, G.dode, 0x8d8680, 0, 0, 0, 0.6); entityGroup.add(mesh);
+          const ring = { pos: land, r: 2.6, t: tf, max: tf, mesh: part(entityGroup, G.tor, 0, land.x, land.y + 0.1, land.z, 2.6, 2.6, 0.2, { rx: Math.PI / 2, mat: GLOW(0xff3a3a), outline: false }) };
+          rings.push(ring);
+          shots.push({ team: 'enemy', kind: 'boulder', pos: from, vel: v, grav: g, dmg: tune.boulder_damage, r: 0.6, life: 4, mesh, ring });
+        }
+      }
+    } else if (m.kind === 'gorgon') {
+      faceTo(m, T.pos.x, T.pos.z, dt, 5);
+      const want = dist > 18 ? 1 : dist < 11 ? -1 : 0, side = Math.sin(state.t * 0.9 + m.phase);
+      const sp = 3.2;
+      moveGround(m, (dx / dist * want + (-dz / dist) * side * 0.7) * sp, (dz / dist * want + (dx / dist) * side * 0.7) * sp, dt); m.walk += dt * 5;
+      if (m.st === 'move' && m.cd <= 0 && dist < 30) { m.st = 'gaze'; m.stT = 0; }
+      if (m.st === 'gaze' && m.stT > 0.6) {
+        m.st = 'move'; m.cd = tune.gorgon_bolt_interval * (0.85 + rng() * 0.3);
+        const from = m.pos.clone().add(new V3(0, 2.3, 0)), to = T.pos.clone().add(new V3(0, T.ch, 0));
+        const v = to.sub(from).normalize().multiplyScalar(17);
+        const mesh = new THREE.Group(); part(mesh, G.oct, 0, 0, 0, 0, 0.35, 0.35, 0.6, { mat: GLOW(0x7dff6a), outline: false }); entityGroup.add(mesh);
+        shots.push({ team: 'enemy', kind: 'bolt', pos: from, vel: v, grav: 0, dmg: tune.gorgon_damage, r: 0.45, life: 3, mesh });
+        tone(900, 0.25, 'sine', 0.12, 300);
+      }
+    }
+  }
+  // Ground monsters shove apart.
+  for (let i = 0; i < monsters.length; i++) for (let j = i + 1; j < monsters.length; j++) {
+    const a = monsters[i], b = monsters[j]; if (a.kind === 'harpy' || b.kind === 'harpy' || a.kind === 'hydra' || b.kind === 'hydra') continue;
+    const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z, d = Math.hypot(dx, dz), mn = (a.r + b.r) * 0.8;
+    if (d < mn && d > 0.001) { const k = (mn - d) / 2 / d; a.pos.x -= dx * k; a.pos.z -= dz * k; b.pos.x += dx * k; b.pos.z += dz * k; }
+  }
+}
+function contactHits(m, reach, dmg) {
+  for (const t of targets()) {
+    if (m.hitSet.has(t.ref)) continue;
+    const c = t.pos.clone().add(new V3(0, t.ch, 0)), mc = m.pos.clone().add(new V3(0, m.kind === 'harpy' ? 0 : m.ch * 0.6, 0));
+    if (c.distanceTo(mc) < reach + t.r) { m.hitSet.add(t.ref); damageTarget(t, dmg, m.pos); }
+  }
+}
+function hydraLocal(i, n, t, alive, droop) {
+  const sp = (i - (n - 1) / 2);
+  if (!alive) return new V3(sp * 2.4, lerp(7, 1.0, droop), lerp(3.6, 6, droop));
+  return new V3(sp * 2.5 + Math.sin(t * 1.3 + i) * 0.7, 7.2 + (i % 2) * 1.3 + Math.cos(t * 1.1 + i * 2) * 0.6, 3.6 + Math.abs(sp) * -0.4 + Math.sin(t * 0.9 + i) * 0.5);
+}
+function updateHydraHeads(m, dt) {
+  const n = m.heads.length, c = Math.cos(m.yaw), s = Math.sin(m.yaw);
+  for (const h of m.heads) {
+    if (!h.alive) h.droop = Math.min(1, h.droop + dt * 1.5);
+    const l = hydraLocal(h.i, n, state.t, h.alive, h.droop);
+    h.pos.set(m.pos.x + l.x * c + l.z * s, m.pos.y + l.y, m.pos.z - l.x * s + l.z * c);
+  }
+}
+function updateHydra(m, dt, T) {
+  if (T) faceTo(m, T.pos.x, T.pos.z, dt, 0.6);
+  updateHydraHeads(m, dt);
+  for (const h of m.heads) {
+    h.hitT = Math.max(0, h.hitT - dt);
+    if (!h.alive || !T) continue;
+    h.cd -= dt;
+    if (h.cd <= 0) {
+      h.cd = tune.hydra_fire_interval * (0.8 + rng() * 0.4);
+      const tt = nearestTarget(h.pos) || T, to = tt.pos.clone().add(new V3(0, tt.ch, 0));
+      const v = to.sub(h.pos).normalize().multiplyScalar(15);
+      const mesh = new THREE.Group(); part(mesh, G.sph, 0, 0, 0, 0, 0.55, 0.55, 0.55, { mat: GLOW(0xff7a1a), outline: false }); part(mesh, G.sph, 0, 0, 0, 0, 0.32, 0.32, 0.32, { mat: GLOW(0xffe94a), outline: false });
+      entityGroup.add(mesh);
+      shots.push({ team: 'enemy', kind: 'fire', pos: h.pos.clone(), vel: v, grav: 2, dmg: tune.fireball_damage, r: 0.6, life: 4, mesh });
+      tone(180, 0.3, 'sawtooth', 0.1, 90);
+    }
+  }
+  m.spawnCd -= dt;
+  if (m.spawnCd <= 0) {
+    m.spawnCd = 8;
+    const harpies = monsters.filter(x => x.kind === 'harpy').length;
+    if (harpies < 3) { const h = m.heads.find(x => x.alive); if (h) spawnMonster('harpy', h.pos.clone().add(new V3(0, 2, 0))); }
+  }
+}
+function hurtMonster(m, dmg, byPlayer, head) {
+  if (m.kind === 'hydra') {
+    if (!head || !head.alive) return;
+    head.hp -= dmg; head.hitT = 0.15; m.hp = m.heads.reduce((s, h) => s + Math.max(0, h.hp), 0);
+    if (head.hp <= 0) {
+      head.alive = false; sfx.roar(); state.shake = 0.8; burst(head.pos, 0x3aa398, 24, 7); pop(head.pos.clone(), 'HEAD DOWN!', '#ffe94a');
+      if (m.heads.every(h => !h.alive)) killMonster(m);
+    }
+  } else {
+    m.hp -= dmg; m.hitT = 0.15;
+    if (m.hp <= 0) killMonster(m);
+  }
+  if (byPlayer) P.meter = Math.min(tune.stomp_charge, P.meter + 1);
+}
+function killMonster(m) {
+  const i = monsters.indexOf(m); if (i < 0) return;
+  monsters.splice(i, 1); entityGroup.remove(m.look.g);
+  const c = m.pos.clone().add(new V3(0, m.ch, 0));
+  burst(c, { harpy: 0x7b3f7a, minotaur: 0x7a4a26, cyclops: 0xa7b97c, gorgon: 0x3f9a4a, hydra: 0x2f8f86 }[m.kind], m.kind === 'hydra' ? 60 : 18, m.kind === 'hydra' ? 12 : 6);
+  pop(c, m.kind === 'hydra' ? 'HYDRA DEFEATED!' : 'BURGERED!', '#ffe94a');
+  state.kills++; state.score = state.kills; sfx.kill(); events.push({ type: 'kill', kind: m.kind });
+  if (m.kind === 'hydra') {
+    state.hydra = null;
+    for (const o of monsters.slice()) killMonster(o);
+    state.shake = 1.2; sfx.boom();
+  } else if (rng() < tune.pickup_chance) {
+    const g = makeShake(); entityGroup.add(g);
+    const p = c.clone(); p.y = groundH(p.x, p.z) + 0.6;
+    pickups.push({ pos: p, mesh: g, life: 20 });
+  }
+}
+
+// ---- The hero, Osmar and the Stomp ---------------------------------------------------------
+function aimTarget() {
+  const rig = camRig(P), o = rig.pos, d = rig.fwd;
+  let best = null, bt = 1e9;
+  const minT = 4.3 * P.sc;
+  const test = (c, r) => {
+    const oc = c.clone().sub(o), t = oc.dot(d); if (t < minT) return;
+    const d2 = oc.lengthSq() - t * t, rr = r * tune.aim_assist; if (d2 > rr * rr) return;
+    const th = t - Math.sqrt(rr * rr - d2); if (th < bt) { bt = th; best = c; }
+  };
+  for (const m of monsters) {
+    if (m.kind === 'hydra') { for (const h of m.heads) if (h.alive) test(h.pos, 1.1); }
+    else test(m.pos.clone().add(new V3(0, m.ch, 0)), m.r);
+  }
+  if (best) return o.clone().addScaledVector(d, bt + 0.3);
+  for (let t = minT; t < 90; t += 1) { const p = o.clone().addScaledVector(d, t); if (p.y < groundH(p.x, p.z)) return p; }
+  return o.clone().addScaledVector(d, 90);
+}
+function mouthPos() {
+  // Osmar's mouth, worked out from the hero's pose (no render needed).
+  const yaw = P.yaw, s = 0.8 * P.sc, c = Math.cos(yaw), sn = Math.sin(yaw);
+  const lx = OS_HOLD.x * s, ly = (OS_HOLD.y + (1.98 - 0.19) * OS_HOLD.s) * s, lz = (OS_HOLD.z + 0.45 * OS_HOLD.s) * s;
+  return new V3(P.pos.x + lx * c + lz * sn, P.pos.y + ly, P.pos.z - lx * sn + lz * c);
+}
+function fireBurger() {
+  const from = mouthPos(), to = aimTarget();
+  const v = to.sub(from).normalize().multiplyScalar(tune.burger_speed);
+  const mesh = makeBurger(0.9 * P.sc); entityGroup.add(mesh);
+  shots.push({ team: 'hero', kind: 'burger', pos: from, vel: v, grav: 3, dmg: tune.burger_damage * (1 + tune.damage_per_level * (state.level - 1)), r: 0.3 * P.sc, life: 2, mesh, byPlayer: true });
+  P.mouthT = 0.12; sfx.burger();
+}
+function startStomp() {
+  const f = new V3(Math.sin(P.yaw), 0, Math.cos(P.yaw));
+  const spot = P.pos.clone().addScaledVector(f, 1.6 * P.sc); spot.y = groundH(spot.x, spot.z);
+  P.stomp = { t: 0, spot, from: P.pos.clone(), fired: 0, bonk: false };
+  P.meter = 0; events.push({ type: 'stomp' });
+  pop(P.pos.clone().add(new V3(0, 2.6 * P.sc, 0)), 'OSMAR STOMP!', '#ffd84a');
+  tone(300, 0.3, 'square', 0.15, 600);
+}
+function updateStomp(dt) {
+  const s = P.stomp; s.t += dt;
+  if (s.t > 0.35 && s.t < 0.8) { // hop onto Osmar's head
+    const k = (s.t - 0.35) / 0.45;
+    P.pos.x = lerp(s.from.x, s.spot.x, k); P.pos.z = lerp(s.from.z, s.spot.z, k);
+    P.pos.y = lerp(s.from.y, s.spot.y + 0.4 * P.sc, k) + Math.sin(k * Math.PI) * 2.2 * P.sc;
+  }
+  if (s.t >= 0.8 && !s.bonk) { s.bonk = true; sfx.bonk(); state.shake = 0.7; pop(s.spot.clone().add(new V3(0, 1, 0)), 'BONK!', '#ffffff'); burst(s.spot.clone().add(new V3(0, 0.5, 0)), 0xffe94a, 14, 5); }
+  if (s.t > 0.85 && s.t < 1.8) {
+    const want = Math.floor((s.t - 0.85) / 0.95 * tune.stomp_bombs);
+    while (s.fired < Math.min(want + 1, tune.stomp_bombs)) {
+      const a = s.fired * 2.399 + rng() * 0.4, hs = 5 + rng() * 9;
+      const g = makeBomb(); entityGroup.add(g);
+      bombs.push({ pos: s.spot.clone().add(new V3(0, 0.8, 0)), vel: new V3(Math.cos(a) * hs, 8 + rng() * 4, Math.sin(a) * hs), mesh: g });
+      s.fired++; if (s.fired % 3 === 0) tone(500 + (s.fired % 5) * 80, 0.06, 'square', 0.08);
+    }
+  }
+  if (s.t > 1.8 && s.t < 2.1) { // hop back off
+    const k = (s.t - 1.8) / 0.3;
+    P.pos.x = lerp(s.spot.x, s.from.x, k); P.pos.z = lerp(s.spot.z, s.from.z, k);
+    P.pos.y = groundH(P.pos.x, P.pos.z) + Math.sin(k * Math.PI) * 1.2 * P.sc;
+  }
+  if (s.t >= 2.25) { P.stomp = null; P.pos.y = groundH(P.pos.x, P.pos.z); P.vy = 0; }
+}
+function updatePlayer(dt) {
+  const p = P;
+  if (down.has('ArrowLeft')) p.yaw += tune.turn_speed * dt;
+  if (down.has('ArrowRight')) p.yaw -= tune.turn_speed * dt;
+  if (down.has('ArrowUp')) p.pitch += tune.turn_speed * 0.6 * dt;
+  if (down.has('ArrowDown')) p.pitch -= tune.turn_speed * 0.6 * dt;
+  p.yaw -= mouseDX * tune.mouse_sens; p.pitch -= mouseDY * tune.mouse_sens; mouseDX = mouseDY = 0;
+  p.pitch = clamp(p.pitch, -0.6, 0.9);
+  p.inv = Math.max(0, p.inv - dt); p.slow = Math.max(0, p.slow - dt); p.mouthT = Math.max(0, p.mouthT - dt);
+  p.sc += (p.scTarget - p.sc) * Math.min(1, dt * 2.5);
+  if (p.stomp) { updateStomp(dt); p.moving = false; return; }
+  const f = (down.has('KeyW') ? 1 : 0) - (down.has('KeyS') ? 1 : 0), s = (down.has('KeyD') ? 1 : 0) - (down.has('KeyA') ? 1 : 0);
+  const fx = Math.sin(p.yaw), fz = Math.cos(p.yaw), rx = -Math.cos(p.yaw), rz = Math.sin(p.yaw);
+  let mx = fx * f + rx * s, mz = fz * f + rz * s; const ml = Math.hypot(mx, mz);
+  p.moving = ml > 0;
+  const sprint = (down.has('ShiftLeft') || down.has('ShiftRight')) && f > 0;
+  const speed = tune.player_speed * (sprint ? tune.sprint_mult : 1) * (p.slow > 0 ? 1 - tune.gorgon_slow : 1) * (1 + (p.sc - 1) * 0.35);
+  if (ml > 0) { mx /= ml; mz /= ml; p.walk += dt * (sprint ? 13 : 9); }
+  p.pos.x += (mx * speed + p.vel.x) * dt; p.pos.z += (mz * speed + p.vel.z) * dt;
+  p.vel.multiplyScalar(Math.max(0, 1 - dt * 6));
+  pushOut(p.pos, 0.5 * p.sc);
+  if (pressed('Space') && p.onGround) { p.vy = tune.jump_speed * (1 + (p.sc - 1) * 0.3); p.onGround = false; tone(330, 0.12, 'sine', 0.12, 660); }
+  p.vy -= tune.gravity * dt; p.pos.y += p.vy * dt;
+  const gh = groundH(p.pos.x, p.pos.z);
+  if (p.pos.y <= gh || (p.onGround && p.vy <= 0 && p.pos.y - gh < 0.6)) { p.pos.y = gh; p.vy = 0; p.onGround = true; } else p.onGround = false;
+  p.fireCd -= dt;
+  if ((mouseFire || down.has('KeyF') || down.has('KeyJ')) && p.fireCd <= 0) { fireBurger(); p.fireCd = 1 / tune.fire_rate; }
+  if (pressed('KeyQ') || pressed('KeyE')) {
+    if (p.meter >= tune.stomp_charge && p.onGround) startStomp();
+    else pop(p.pos.clone().add(new V3(0, 2.4 * p.sc, 0)), 'Stomp not ready', '#ffffff');
+  }
+  for (let i = pickups.length - 1; i >= 0; i--) {
+    const k = pickups[i];
+    if (Math.hypot(k.pos.x - p.pos.x, k.pos.z - p.pos.z) < 1.4 * p.sc && Math.abs(k.pos.y - p.pos.y) < 2.5 * p.sc) {
+      p.hp = Math.min(p.maxHp, p.hp + tune.pickup_heal); pop(k.pos.clone().add(new V3(0, 1, 0)), `+${tune.pickup_heal} milkshake`, '#ffa3c9');
+      entityGroup.remove(k.mesh); pickups.splice(i, 1); sfx.pickup();
+    }
+  }
+}
+
+// ---- The squad -------------------------------------------------------------------------
+const SLOTS = [[3.2, 1.5], [-3.6, 2.2], [5.2, -0.4], [-5.6, 0.2], [2.4, 4.2], [-2.6, 4.6]]; // beside and ahead of the hero, clear of the camera
+function addAlly(name, k) {
+  const look = makePerson(ALLY_LOOKS[name]); look.g.scale.setScalar(0.8); entityGroup.add(look.g);
+  const a = rng() * Math.PI * 2, from = new V3(P.pos.x + Math.cos(a) * 26, 0, P.pos.z + Math.sin(a) * 26);
+  pushOut(from, 0.5); from.y = groundH(from.x, from.z);
+  allies.push({ name, look, pos: from, yaw: 0, hp: tune.ally_hp, maxHp: tune.ally_hp, down: 0, cd: 1 + k * 0.3, slot: allies.length, walk: 0, arriving: true, vel: new V3(), throwT: 0 });
+}
+function updateAllies(dt) {
+  for (const a of allies) {
+    a.throwT = Math.max(0, a.throwT - dt);
+    if (a.down > 0) { a.down -= dt; if (a.down <= 0) { a.hp = a.maxHp; pop(a.pos.clone().add(new V3(0, 2, 0)), `${a.name} is back!`, '#b0ffb0'); } continue; }
+    const [sx, sz] = SLOTS[a.slot % SLOTS.length], c = Math.cos(P.yaw), s = Math.sin(P.yaw), k = P.sc;
+    const slot = new V3(P.pos.x + (sx * c + sz * s) * k, 0, P.pos.z + (-sx * s + sz * c) * k);
+    let foe = null, fd = tune.ally_range;
+    if (!a.arriving) for (const m of monsters) {
+      const pt = m.kind === 'hydra' ? (m.heads.find(h => h.alive) || {}).pos : m.pos; if (!pt) continue;
+      const d = Math.hypot(pt.x - a.pos.x, pt.z - a.pos.z); if (d < fd) { fd = d; foe = m; }
+    }
+    const dx = slot.x - a.pos.x, dz = slot.z - a.pos.z, d = Math.hypot(dx, dz);
+    const sp = tune.player_speed * (d > 12 ? 1.6 : 1.05);
+    a.moving = d > 0.6;
+    if (a.moving) { const st = Math.min(d, sp * dt); a.pos.x += dx / d * st; a.pos.z += dz / d * st; a.walk += dt * 9; }
+    pushOut(a.pos, 0.45); a.pos.y = groundH(a.pos.x, a.pos.z);
+    if (a.arriving && d < 3) { a.arriving = false; pop(a.pos.clone().add(new V3(0, 2.2, 0)), `${a.name}: let's go!`, '#ffffff'); }
+    if (foe) {
+      const head = foe.kind === 'hydra' ? foe.heads.filter(h => h.alive)[0] : null;
+      const tp = head ? head.pos.clone() : foe.pos.clone().add(new V3(0, foe.ch, 0));
+      a.yaw = Math.atan2(tp.x - a.pos.x, tp.z - a.pos.z);
+      a.cd -= dt;
+      if (a.cd <= 0) {
+        a.cd = tune.ally_fire_interval * (0.85 + rng() * 0.3); a.throwT = 0.25;
+        const from = a.pos.clone().add(new V3(Math.cos(a.yaw) * -0.35, 1.5, -Math.sin(a.yaw) * -0.35));
+        tp.x += (rng() - 0.5) * 1.2; tp.y += (rng() - 0.5) * 1.0; tp.z += (rng() - 0.5) * 1.2;
+        const v = tp.sub(from).normalize().multiplyScalar(30);
+        const mesh = makeBurger(0.6); entityGroup.add(mesh);
+        shots.push({ team: 'hero', kind: 'burger', pos: from, vel: v, grav: 2, dmg: tune.ally_damage * (1 + 0.15 * (state.level - 1)), r: 0.25, life: 2, mesh, byPlayer: false });
+      }
+    } else if (a.moving) a.yaw = Math.atan2(dx, dz);
+    else a.yaw = P.yaw;
+  }
+}
+
+// ---- Shots, bombs, pickups, effects -------------------------------------------------------
+function removeShot(i) { const s = shots[i]; entityGroup.remove(s.mesh); if (s.ring) { entityGroup.remove(s.ring.mesh); rings.splice(rings.indexOf(s.ring), 1); } shots.splice(i, 1); }
+function updateShots(dt) {
+  for (let i = shots.length - 1; i >= 0; i--) {
+    const s = shots[i];
+    s.life -= dt; s.vel.y -= s.grav * dt; s.pos.addScaledVector(s.vel, dt);
+    if (s.ring) s.ring.t -= dt;
+    let gone = s.life <= 0;
+    if (!gone && s.team === 'hero') {
+      for (const m of monsters) {
+        if (m.kind === 'hydra') {
+          for (const h of m.heads) if (h.alive && s.pos.distanceTo(h.pos) < 1.1 + s.r) { hurtMonster(m, s.dmg, s.byPlayer, h); gone = true; break; }
+          if (!gone && s.pos.distanceTo(m.pos.clone().add(new V3(0, 2.6, 0))) < 3) gone = true;
+        } else if (s.pos.distanceTo(m.pos.clone().add(new V3(0, m.ch, 0))) < m.r + s.r) { hurtMonster(m, s.dmg, s.byPlayer); gone = true; }
+        if (gone) { burst(s.pos, 0xd98f3a, 5, 3); if (s.byPlayer) sfx.hit(); break; }
+      }
+    } else if (!gone && s.team === 'enemy' && s.kind !== 'boulder') {
+      for (const t of targets()) {
+        if (s.pos.distanceTo(t.pos.clone().add(new V3(0, t.ch, 0))) < t.r + s.r + 0.2) {
+          damageTarget(t, s.dmg, s.pos);
+          if (s.kind === 'bolt' && t.player) { P.slow = tune.gorgon_slow_time; pop(P.pos.clone().add(new V3(0, 2.4 * P.sc, 0)), 'SLOWED!', '#7dff6a'); }
+          gone = true; burst(s.pos, s.kind === 'bolt' ? 0x7dff6a : 0xff7a1a, 8, 4); break;
+        }
+      }
+    }
+    if (!gone) {
+      const gh = groundH(s.pos.x, s.pos.z);
+      if (s.pos.y < gh) {
+        gone = true;
+        if (s.kind === 'boulder') {
+          for (const t of targets()) if (Math.hypot(t.pos.x - s.pos.x, t.pos.z - s.pos.z) < 2.6 + t.r) damageTarget(t, s.dmg, s.pos);
+          burst(s.pos, 0x8d8680, 14, 6); state.shake = Math.max(state.shake, 0.35); boom(0.25, 0.3);
+        } else burst(s.pos, s.kind === 'burger' ? 0xd98f3a : 0xff7a1a, 4, 2);
+      } else for (const c of colliders) if (s.pos.y < c.top && Math.hypot(s.pos.x - c.x, s.pos.z - c.z) < c.r) { gone = true; burst(s.pos, 0xd98f3a, 4, 2); break; }
+    }
+    if (gone) removeShot(i);
+  }
+  for (let i = rings.length - 1; i >= 0; i--) if (rings[i].t < -0.2) { entityGroup.remove(rings[i].mesh); rings.splice(i, 1); }
+}
+function explode(pos, r, dmg) {
+  for (const m of monsters.slice()) {
+    if (m.kind === 'hydra') { for (const h of m.heads) if (h.alive && pos.distanceTo(h.pos) < r + 1.2) hurtMonster(m, dmg, false, h); }
+    else if (pos.distanceTo(m.pos.clone().add(new V3(0, m.ch * 0.5, 0))) < r + m.r) hurtMonster(m, dmg, false);
+  }
+  const fx = part(entityGroup, G.sph, 0, pos.x, pos.y + 0.5, pos.z, 0.3, 0.3, 0.3, { mat: new THREE.MeshBasicMaterial({ color: 0xffa52a, transparent: true, opacity: 0.85 }), outline: false, shadow: false });
+  particles.push({ mesh: fx, vel: new V3(), life: 0.35, max: 0.35, grow: r * 1.1 });
+  burst(pos.clone().add(new V3(0, 0.5, 0)), 0xffe94a, 6, 6);
+}
+function updateBombs(dt) {
+  for (let i = bombs.length - 1; i >= 0; i--) {
+    const b = bombs[i]; b.vel.y -= 20 * dt; b.pos.addScaledVector(b.vel, dt);
+    if (b.pos.y < groundH(b.pos.x, b.pos.z)) { explode(b.pos, tune.bomb_radius, tune.bomb_damage); entityGroup.remove(b.mesh); bombs.splice(i, 1); if (i % 3 === 0) sfx.boom(); state.shake = Math.max(state.shake, 0.4); }
+  }
+  for (let i = pickups.length - 1; i >= 0; i--) { pickups[i].life -= dt; if (pickups[i].life <= 0) { entityGroup.remove(pickups[i].mesh); pickups.splice(i, 1); } }
+}
+const PART_GEO = G.box;
+function burst(pos, color, n, sp) {
+  for (let i = 0; i < n; i++) {
+    if (particles.length > 260) break;
+    const m = new THREE.Mesh(PART_GEO, M(color)); m.scale.setScalar(0.12 + rng() * 0.12); m.position.copy(pos); entityGroup.add(m);
+    particles.push({ mesh: m, vel: new V3((rng() - 0.5) * sp * 2, rng() * sp * 1.2 + 1, (rng() - 0.5) * sp * 2), life: 0.5 + rng() * 0.4, max: 0.9, spin: rng() * 10 });
+  }
+}
+function updateParticles(dt) {
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const p = particles[i]; p.life -= dt;
+    if (p.grow) { const k = 1 - p.life / p.max; p.mesh.scale.setScalar(0.3 + p.grow * k); p.mesh.material.opacity = 0.85 * (1 - k); }
+    else { p.vel.y -= 14 * dt; p.mesh.position.addScaledVector(p.vel, dt); p.mesh.rotation.x += p.spin * dt; p.mesh.rotation.y += p.spin * dt; }
+    if (p.life <= 0) { entityGroup.remove(p.mesh); particles.splice(i, 1); }
+  }
+  for (let i = pops.length - 1; i >= 0; i--) { pops[i].t -= dt; pops[i].pos.y += dt * 1.2; if (pops[i].t <= 0) pops.splice(i, 1); }
+}
+function pop(pos, s, color) { pops.push({ pos, s, color, t: 1.3 }); }
+
+// ---- Render ---------------------------------------------------------------------------
+function animPerson(p, walk, moving, holding, t) {
+  const sw = moving ? Math.sin(walk) * 0.75 : 0;
+  p.legL.rotation.x = sw; p.legR.rotation.x = -sw;
+  if (!holding) { p.armL.rotation.x = -sw * 0.8; p.armR.rotation.x = sw * 0.8; }
+  p.root.position.y = moving ? Math.abs(Math.cos(walk)) * 0.08 : Math.sin(t * 2) * 0.02;
+}
+function poseHydraHead(look, h, i, n, t, dead, droop = 0) {
+  const l = hydraLocal(i, n, t, !dead, droop);
+  h.g.position.copy(l); h.g.rotation.x = dead ? 0.9 : -0.15;
+  const base = new V3((i - (n - 1) / 2) * 1.0, 3.6, 2.0), ctrl = new V3(base.x * 1.5, (base.y + l.y) / 2 + 1.5, base.z + 0.5);
+  h.neck.forEach((s, k) => {
+    const u = (k + 1) / (h.neck.length + 1), a = (1 - u) * (1 - u), b = 2 * (1 - u) * u, c = u * u;
+    s.position.set(base.x * a + ctrl.x * b + l.x * c, base.y * a + ctrl.y * b + l.y * c, base.z * a + ctrl.z * b + l.z * c);
+  });
+}
+function syncWorld() {
+  const t = state.t;
+  // hero
+  const p = P, lk = p.look;
+  lk.g.position.copy(p.pos); lk.g.rotation.y = p.yaw; lk.g.scale.setScalar(0.8 * p.sc);
+  animPerson(lk, p.walk, p.moving && p.onGround, true, t);
+  lk.g.visible = !(p.inv > 0 && Math.floor(t * 20) % 2 === 0);
+  const os = p.os;
+  if (p.stomp) {
+    const s = p.stomp;
+    if (os.g.parent !== entityGroup) entityGroup.attach(os.g);
+    const k = clamp(s.t / 0.35, 0, 1), hand = mouthPos();
+    os.g.position.set(lerp(hand.x, s.spot.x, k), lerp(hand.y - 0.5 * p.sc, s.spot.y, k), lerp(hand.z, s.spot.z, k));
+    os.g.rotation.set(0, p.yaw + Math.PI, 0);
+    const squash = s.t < 0.8 ? 1 : s.t < 1.8 ? 0.32 + Math.sin(s.t * 40) * 0.04 : Math.min(1, 0.32 + (s.t - 1.8) * 3 + Math.sin((s.t - 1.8) * 20) * 0.1);
+    const os0 = OS_HOLD.s * p.sc * 0.8; os.g.scale.set(os0 * (2 - squash) * 0.8, os0 * squash, os0 * (2 - squash) * 0.8);
+    os.mouth.scale.y = s.t > 0.85 && s.t < 1.8 ? 0.16 : 0.05;
+  } else {
+    if (os.g.parent !== lk.root) { lk.root.add(os.g); os.g.position.set(OS_HOLD.x, OS_HOLD.y, OS_HOLD.z); os.g.rotation.set(0, 0, 0); }
+    os.g.scale.setScalar(OS_HOLD.s); os.g.rotation.x = -p.pitch * 0.8;
+    os.mouth.scale.y = p.mouthT > 0 ? 0.16 : 0.05;
+    os.legL.rotation.x = Math.sin(t * 7) * 0.4; os.legR.rotation.x = -Math.sin(t * 7) * 0.4;
+  }
+  if (p.stomp && p.stomp.t > 0.35 && p.stomp.t < 1.0) { lk.legR.rotation.x = -1.3; lk.legL.rotation.x = 0.3; }
+  // allies
+  for (const a of allies) {
+    a.look.g.position.copy(a.pos); a.look.g.rotation.y = a.yaw;
+    if (a.down > 0) { a.look.g.rotation.x = 0; a.look.root.rotation.x = -Math.PI / 2; a.look.root.position.y = 0.3; continue; }
+    a.look.root.rotation.x = 0;
+    animPerson(a.look, a.walk, a.moving, false, t + a.slot);
+    if (a.throwT > 0) a.look.armR.rotation.x = -2.6 + (0.25 - a.throwT) * 8;
+  }
+  // monsters
+  for (const m of monsters) {
+    const L = m.look; L.g.position.copy(m.pos); L.g.rotation.y = m.yaw;
+    const sq = m.hitT > 0 ? 1 + m.hitT * 1.5 : 1; L.g.scale.set(sq, 2 - sq, sq);
+    if (m.kind === 'harpy') {
+      const fl = Math.sin(t * (m.st === 'swoop' ? 22 : 12) + m.phase);
+      L.wings[0].rotation.z = fl * 0.6; L.wings[1].rotation.z = -fl * 0.6;
+      L.body.rotation.x = m.st === 'swoop' ? 0.9 : m.st === 'rise' ? -0.4 : 0.1;
+    } else if (m.kind === 'minotaur') {
+      const sw = Math.sin(m.walk) * 0.6; L.legs[0].rotation.x = sw; L.legs[1].rotation.x = -sw;
+      L.body.rotation.x = m.st === 'charge' ? 0.45 : m.st === 'wind' ? 0.25 + Math.sin(t * 30) * 0.05 : 0;
+      L.arms[0].rotation.x = m.st === 'charge' ? 0.8 : -sw * 0.5; L.arms[1].rotation.x = m.st === 'charge' ? 0.8 : sw * 0.5;
+      L.head.rotation.z = m.st === 'stun' ? Math.sin(t * 12) * 0.3 : 0;
+    } else if (m.kind === 'cyclops') {
+      const sw = Math.sin(m.walk) * 0.5; L.legs[0].rotation.x = sw; L.legs[1].rotation.x = -sw;
+      L.arms[0].rotation.x = m.st === 'throw' ? -2.8 + (m.stT > 0.75 ? (m.stT - 0.75) * 18 : 0) : -sw * 0.4;
+      L.arms[1].rotation.x = sw * 0.4;
+    } else if (m.kind === 'gorgon') {
+      L.tail.forEach((s, i) => { s.position.x = Math.sin(m.walk - i * 0.8) * 0.18 * i; });
+      L.snakes.forEach((s, i) => { s.rotation.y = Math.sin(t * 4 + i) * 0.4; });
+      const glow = m.st === 'gaze' ? 1.6 + Math.sin(t * 40) * 0.3 : 1; L.eyes.forEach(e => e.scale.set(0.07 * glow, 0.05 * glow, 0.04));
+      L.arms[0].rotation.x = m.st === 'gaze' ? -1.4 : 0.1;
+    } else if (m.kind === 'hydra') {
+      L.g.scale.setScalar(1);
+      const n = m.heads.length;
+      m.heads.forEach((h, i) => {
+        const lh = L.heads[i]; poseHydraHead(L, lh, i, n, t, !h.alive, h.droop);
+        lh.jaw.rotation.x = h.alive && h.cd < 0.4 ? 0.5 : 0.05;
+        if (!h.alive && !lh.grey) { lh.grey = true; lh.skull.forEach(s => s.material = M(0x6f7a78)); }
+        lh.g.scale.setScalar(h.hitT > 0 ? 1.2 : 1);
+      });
+    }
+  }
+  for (const s of shots) { s.mesh.position.copy(s.pos); s.mesh.rotation.x += 0.3; s.mesh.rotation.y += 0.2; }
+  for (const r of rings) { const k = clamp(r.t / r.max, 0, 1); r.mesh.scale.set(2.6 * (0.4 + 0.6 * (1 - k)), 2.6 * (0.4 + 0.6 * (1 - k)), 0.2); }
+  for (const b of bombs) { b.mesh.position.copy(b.pos); b.mesh.rotation.z += 0.2; }
+  for (const k of pickups) { k.mesh.position.set(k.pos.x, k.pos.y + Math.sin(t * 3) * 0.2, k.pos.z); k.mesh.rotation.y = t * 2; }
+}
+function render3D() {
+  const playing = scene !== 'title' && scene !== 'figures';
+  titleGroup.visible = scene === 'title';
+  entityGroup.visible = playing;
+  if (figuresGroup) figuresGroup.visible = scene === 'figures';
+  for (const [i, c] of clouds.entries()) c.position.x += Math.sin(i) * 0.002;
+  if (scene === 'title') {
+    camera.position.set(Math.sin(vtime * 0.25) * 1.2, groundH(0, 36.5) + 2.2, 36.5); camera.lookAt(0, groundH(0, 30) + 1.3, 30);
+    titleHeroes.forEach((h, i) => {
+      const sel = i === heroPick; h.g.rotation.y = sel ? Math.sin(vtime * 2) * 0.3 : 0;
+      h.root.position.y = sel ? Math.abs(Math.sin(vtime * 5)) * 0.25 : 0;
+      h.armR.rotation.z = sel ? 2.6 + Math.sin(vtime * 8) * 0.3 : 0; h.armL.rotation.x = 0;
+    });
+    titleRing.position.set((heroPick - 1) * 2.6, groundH((heroPick - 1) * 2.6, 30) + 0.05, 30);
+    titleOsmar.mouth.scale.y = Math.sin(vtime * 6) > 0.6 ? 0.16 : 0.05; titleOsmar.g.rotation.y = Math.sin(vtime) * 0.4;
+    sun.target.position.set(0, 0, 30); sun.position.set(30, 55, 55);
+  } else if (scene === 'figures') {
+    if (!figuresGroup) buildFigures();
+    camera.position.set(0, 7, 47); camera.lookAt(0, 2.2, 27);
+    sun.target.position.set(0, 0, 30); sun.position.set(30, 55, 55);
+  } else {
+    syncWorld();
+    const rig = camRig(P), sh = state.shake * 0.35;
+    camera.position.copy(rig.pos).add(new V3(Math.sin(vtime * 53) * sh, Math.sin(vtime * 61) * sh, Math.cos(vtime * 47) * sh));
+    camera.lookAt(rig.pos.clone().add(rig.fwd));
+    sun.target.position.copy(P.pos); sun.position.copy(P.pos).add(new V3(30, 55, 25));
+  }
+  renderer.render(scene3, camera);
+}
+const _v = new V3();
+function toScreen(p) { _v.copy(p).project(camera); if (_v.z > 1 || _v.z < -1) return null; return { x: (_v.x + 1) / 2 * W, y: (1 - _v.y) / 2 * H }; }
+
+// ---- HUD ------------------------------------------------------------------------------
+function bar(x, y, w, h, k, col, back = 'rgba(20,12,40,0.65)') {
+  rrect(x, y, w, h, h / 2, back, '#1d1236');
+  if (k > 0) rrect(x + 3, y + 3, Math.max(h - 6, (w - 6) * clamp(k, 0, 1)), h - 6, (h - 6) / 2, col);
+}
+function drawHUD() {
+  const p = P;
+  // labels over the squad and monster health
+  for (const a of allies) {
+    const s = toScreen(a.pos.clone().add(new V3(0, 2.25, 0))); if (!s) continue;
+    text(a.down > 0 ? `${a.name} (down)` : a.name, s.x, s.y, 15, a.down > 0 ? '#ffb0b0' : '#ffffff');
+  }
+  for (const m of monsters) {
+    if (m.kind === 'hydra') {
+      for (const h of m.heads) if (h.alive && h.hp < h.maxHp) { const s = toScreen(h.pos.clone().add(new V3(0, 1.3, 0))); if (s) bar(s.x - 30, s.y, 60, 10, h.hp / h.maxHp, '#ff5a4a'); }
+    } else if (m.hp < m.maxHp) {
+      const s = toScreen(m.pos.clone().add(new V3(0, m.kind === 'harpy' ? 1.4 : m.ch * 1.75 + 0.6, 0))); if (s) bar(s.x - 26, s.y, 52, 10, m.hp / m.maxHp, '#ff5a4a');
+    }
+  }
+  for (const k of pops) { const s = toScreen(k.pos); if (s) { ctx.globalAlpha = clamp(k.t * 1.5, 0, 1); text(k.s, s.x, s.y, 22, k.color); ctx.globalAlpha = 1; } }
+  // crosshair
+  const cx = W / 2, cy = H / 2;
+  ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 3; ctx.beginPath();
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(cx + dx * 7, cy + dy * 7); ctx.lineTo(cx + dx * 16, cy + dy * 16); }
+  ctx.stroke(); rrect(cx - 3, cy - 3, 6, 6, 3, '#ffd84a');
+  // top left: hero and level
+  rrect(16, 14, 330, 86, 16, 'rgba(29,18,54,0.55)');
+  text(`${p.name} + Osmar Marcos`, 32, 36, 20, '#ffd84a', 'left');
+  text(`LEVEL ${state.level} / ${LEVELS.length}`, 32, 66, 24, '#ffffff', 'left');
+  const left = state.hydra ? `Hydra heads: ${state.hydra.heads.filter(h => h.alive).length}` : `Monsters left: ${monsters.length + state.toSpawn.length}`;
+  text(state.phase === 'interlude' ? 'Next level soon...' : left, 32, 88, 16, '#cfe8ff', 'left');
+  text(`Burgered: ${state.kills}`, 330, 88, 16, '#ffffff', 'right');
+  // bottom left: health and size
+  rrect(16, H - 92, 360, 76, 16, 'rgba(29,18,54,0.55)');
+  text('HEALTH', 32, H - 72, 16, '#ffffff', 'left');
+  text(`${Math.ceil(p.hp)} / ${p.maxHp}`, 360, H - 72, 16, '#ffffff', 'right');
+  bar(28, H - 56, 336, 26, p.hp / p.maxHp, p.hp / p.maxHp < 0.3 ? '#ff4a4a' : '#5ae36a');
+  text(`Size x${p.sc.toFixed(2)}`, 196, H - 72, 16, '#ffd84a');
+  if (p.slow > 0) text('SLOWED!', 196, H - 108, 18, '#7dff6a');
+  // bottom centre: Osmar Stomp meter
+  const k = p.meter / tune.stomp_charge, ready = k >= 1;
+  bar(W / 2 - 170, H - 56, 340, 26, k, ready ? (Math.floor(vtime * 6) % 2 ? '#ffd84a' : '#ff9a2a') : '#ff9a2a');
+  text(ready ? 'Q: OSMAR STOMP READY!' : 'OSMAR STOMP', W / 2, H - 74, ready ? 20 : 16, ready ? '#ffd84a' : '#ffffff');
+  // right: the squad
+  rrect(W - 236, 120, 220, 34 + Math.max(1, allies.length) * 30, 16, 'rgba(29,18,54,0.55)');
+  text('SQUAD', W - 222, 140, 16, '#ffd84a', 'left');
+  if (!allies.length) text('Clear a level to recruit', W - 222, 168, 14, '#cfe8ff', 'left');
+  allies.forEach((a, i) => {
+    const y = 168 + i * 30;
+    text(a.name, W - 222, y, 15, a.down > 0 ? '#ffb0b0' : '#ffffff', 'left');
+    bar(W - 96, y - 7, 70, 14, a.down > 0 ? 0 : a.hp / a.maxHp, '#5ae36a');
+  });
+  // radar
+  const rx = W - 72, ry = 62, rr = 50;
+  ctx.beginPath(); ctx.arc(rx, ry, rr, 0, Math.PI * 2); ctx.fillStyle = 'rgba(29,18,54,0.55)'; ctx.fill(); ctx.lineWidth = 3; ctx.strokeStyle = '#1d1236'; ctx.stroke();
+  const c = Math.cos(p.yaw), s = Math.sin(p.yaw);
+  const dot = (x, z, col, r2) => {
+    const dx = x - p.pos.x, dz = z - p.pos.z, lx = -(dx * c - dz * s), lz = dx * s + dz * c;
+    const sx = lx / 45 * rr, sy = -lz / 45 * rr, d = Math.hypot(sx, sy), k2 = d > rr - 5 ? (rr - 5) / d : 1;
+    ctx.beginPath(); ctx.arc(rx + sx * k2, ry + sy * k2, r2, 0, Math.PI * 2); ctx.fillStyle = col; ctx.fill();
+  };
+  for (const m of monsters) dot(m.pos.x, m.pos.z, '#ff5a4a', m.kind === 'hydra' ? 7 : 4);
+  for (const a of allies) dot(a.pos.x, a.pos.z, '#5ae36a', 3);
+  ctx.beginPath(); ctx.moveTo(rx, ry - 8); ctx.lineTo(rx - 6, ry + 6); ctx.lineTo(rx + 6, ry + 6); ctx.closePath(); ctx.fillStyle = '#ffd84a'; ctx.fill();
+  // banner
+  if (state.banner && state.banner.t > 0) {
+    const b = state.banner, a = clamp(b.t * 2, 0, 1); ctx.globalAlpha = a;
+    text(b.title, W / 2, 150, 56, '#ffd84a');
+    text(b.sub, W / 2, 205, 24, '#ffffff');
+    ctx.globalAlpha = 1;
+  }
+  if (state.hint > 0 && state.level === 1) {
+    ctx.globalAlpha = clamp(state.hint, 0, 1);
+    rrect(W / 2 - 330, H - 150, 660, 56, 14, 'rgba(29,18,54,0.6)');
+    text('Click to aim with the mouse  ·  hold click (or F) to blast burgers', W / 2, H - 132, 18, '#ffffff');
+    text('WASD run  ·  Space jump  ·  Shift sprint  ·  Arrows aim too', W / 2, H - 108, 16, '#cfe8ff');
+    ctx.globalAlpha = 1;
+  }
+  if (state.hurt > 0) { ctx.fillStyle = `rgba(255,40,40,${state.hurt * 0.5})`; ctx.fillRect(0, 0, W, H); }
+}
+
+// ---- Scenes -----------------------------------------------------------------------------
+const scenes = {
+  figures: {
+    update(dt) { state.t += dt; },
+    draw() {
+      rrect(W / 2 - 300, 14, 600, 50, 14, 'rgba(29,18,54,0.6)');
+      text('Burger Blast Olympus: every hero, friend and monster', W / 2, 39, 22, '#ffd84a');
+      for (const l of figureLabels) { const s = toScreen(l.pos); if (s) text(l.name, s.x, s.y + 14, 14, '#ffffff'); }
+    },
+  },
+  title: {
+    update() {
+      if (pressed('ArrowLeft') || pressed('KeyA')) heroPick = (heroPick + 2) % 3;
+      if (pressed('ArrowRight') || pressed('KeyD')) heroPick = (heroPick + 1) % 3;
+      ['Digit1', 'Digit2', 'Digit3'].forEach((k, i) => { if (pressed(k)) heroPick = i; });
+      if (pressed('Enter') || pressed('Space')) startGame();
+    },
+    draw() {
+      text('BURGER BLAST', W / 2, 62, 70, '#ffd84a');
+      text('OLYMPUS', W / 2, 124, 46, '#ffffff');
+      text('Choose your hero  ·  ← → or 1 2 3  ·  Enter to play', W / 2, 172, 20, '#ffffff');
+      titleHeroes.forEach((h, i) => {
+        const s = toScreen(new V3((i - 1) * 2.6, groundH((i - 1) * 2.6, 30) - 0.15, 30));
+        if (s) text(HEROES[i].name, s.x, s.y + 16, i === heroPick ? 26 : 20, i === heroPick ? '#ffd84a' : '#ffffff');
+      });
+      const so = toScreen(titleOsmar.g.position.clone().add(new V3(0, -0.7, 0)));
+      if (so) { const x = Math.max(110, so.x); text('Osmar Marcos', x, so.y + 6, 20, '#ffd84a'); text('your burger blaster', x, so.y + 30, 15, '#ffffff'); }
+      rrect(W / 2 - 360, H - 132, 720, 112, 16, 'rgba(29,18,54,0.6)');
+      CONTROLS.forEach((c, i) => text(c, W / 2, H - 108 + i * 32, 17, '#ffffff'));
+    },
+  },
+  play: {
+    update(dt) {
+      if (pressed('KeyP') || pressed('Escape')) { scene = 'pause'; unlock(); return; }
+      state.t += dt; state.hint = Math.max(0, state.hint - dt);
+      if (state.banner) state.banner.t -= dt;
+      state.shake = Math.max(0, state.shake - dt * 2); state.hurt = Math.max(0, state.hurt - dt);
+      updatePlayer(dt); if (scene !== 'play') return;
+      updateAllies(dt); updateMonsters(dt); if (scene !== 'play') return;
+      updateShots(dt); updateBombs(dt); updateParticles(dt);
+      if (scene !== 'play') return;
+      updateLevel(dt);
+    },
+    draw() { drawHUD(); },
+  },
+  pause: {
+    update() { if (pressed('KeyP') || pressed('Escape') || pressed('Enter')) scene = 'play'; },
+    draw() {
+      drawHUD(); ctx.fillStyle = 'rgba(20,10,40,0.45)'; ctx.fillRect(0, 0, W, H);
+      text('PAUSED', W / 2, H / 2 - 30, 56, '#ffd84a');
+      text('P or Enter to keep blasting  ·  click to lock the mouse again', W / 2, H / 2 + 30, 20, '#ffffff');
+    },
+  },
+  over: {
+    update() {
+      if (pressed('KeyR') || pressed('Enter')) { reset(); scene = 'play'; }
+      if (pressed('KeyH')) scene = 'title';
+    },
+    draw() {
+      drawHUD(); ctx.fillStyle = 'rgba(60,10,30,0.5)'; ctx.fillRect(0, 0, W, H);
+      text('GAME OVER', W / 2, H / 2 - 70, 64, '#ff6a5a');
+      text(state.gained || 'Game over', W / 2, H / 2 - 10, 26, '#ffffff');
+      text(`Monsters burgered: ${state.kills}`, W / 2, H / 2 + 30, 22, '#ffd84a');
+      text('R to restart from level 1  ·  H to pick another hero', W / 2, H / 2 + 76, 20, '#cfe8ff');
+    },
+  },
+  results: {
+    update() { if (pressed('Enter') || pressed('KeyR')) { reset(); scene = 'play'; } if (pressed('KeyH')) scene = 'title'; },
+    draw() {
+      drawHUD(); ctx.fillStyle = 'rgba(20,40,80,0.45)'; ctx.fillRect(0, 0, W, H);
+      text('VICTORY!', W / 2, H / 2 - 70, 70, '#ffd84a');
+      text(state.gained, W / 2, H / 2 - 8, 24, '#ffffff');
+      text(`Monsters burgered: ${state.score}  ·  Squad: ${allies.map(a => a.name).join(', ')}`, W / 2, H / 2 + 32, 18, '#cfe8ff');
+      text('Enter to play again  ·  H to pick another hero', W / 2, H / 2 + 76, 20, '#ffffff');
+    },
+  },
+};
+
+// ---- Loop: fixed step, frame time clamped ---------------------------------------------
+function step() {
+  if (pressed('KeyM')) { setMuted(!muted); hit.delete('KeyM'); }
+  vtime += STEP;
+  scenes[scene].update(STEP); hit.clear();
+}
+let last, acc = 0, ALPHA = 1; // ALPHA: how far the frame is between the last two steps
+function tick() {
+  const now = clock.now();
+  acc += Math.min(now - last, 0.25); last = now; // a stall never fast-forwards the game
+  while (acc >= STEP) { step(); acc -= STEP; }
+  ALPHA = acc / STEP;
+  drawFrame();
+}
+function drawFrame() {
+  render3D();
+  ctx.clearRect(0, 0, W, H);
+  scenes[scene].draw();
+  if (muted) text('MUTED (M)', W - 16, H - 20, 14, '#ffffff', 'right');
+}
+function frame() { tick(); requestAnimationFrame(frame); }
+// A headless browser on a time budget runs timers but almost no animation frames: a timer
+// ticks when no frame has come for 100 ms on a visible page; a hidden tab stays paused.
+function timer() { if (document.visibilityState === 'visible' && clock.now() - last > 0.1) tick(); }
+
+// ---- What a check can read and drive (?manual=1 stops the loop; players never see it) ----
+window.game = {
+  get scene() { return scene; },
+  get state() { return state; },
+  press(code) { hit.add(code); },
+  hold(code, on) { on ? down.add(code) : down.delete(code); },
+  get events() { return events; },
+  step(n = 1, draw = true, alpha = 1) {
+    for (let i = 0; i < n; i++) step();
+    if (draw) { ALPHA = alpha; drawFrame(); }
+  },
+};
+
+reset();
+scene = params.get('scene') || 'title';
+last = clock.now();
+if (params.get('manual') === '1') drawFrame();
+else { requestAnimationFrame(frame); setInterval(timer, 50); }
+</script>
+</body>
+</html>

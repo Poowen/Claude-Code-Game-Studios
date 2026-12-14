@@ -1,0 +1,65 @@
+time	2026-12-14 22:29:10
+keep	lines	0	pinned	0
+briefword	third person	unlisted
+briefword	throws bombs everywhere	unlisted
+briefword	third-person	unlisted
+checklist	L1	unlisted	-	Look: bright, stylized cartoon 3D in the spirit of the genre named ("Fortnite type... similar graphics"): chunky rounded low-poly figures with big heads and hands, saturated colours, soft sky-blue sky, a green grassy island ringed by turquoise sea, white marble Greek ruins (broken columns, a small temple, stairs), round olive trees and bouncy hills. Palette roles: heroes in warm primaries (Owen red, Yoon purple, John Amoglian green), allies each with their own colour and hat, monsters in earthy and sickly tones (bronze, olive, stone grey, plum) so they read against the green, burgers golden-brown with a green lettuce line. Signature detail: Osmar Marcos, a little man in a tiny suit and moustache, held out at arm's length, whose mouth opens wide with each burger. Every figure drawn, no emoji, no plain circles.	
+checklist	L2	unlisted	-	References: "Fortnite type" (you said) gives the genre feel only: the bright cartoon 3D, the over-the-shoulder third-person camera, quick run-and-jump movement and a centre crosshair. Its characters, art, UI, logos, map, building and name are not copied.	
+checklist	L3	unlisted	-	View: 3D · Camera: third person, over the right shoulder, mouse-look orbit, close behind the hero, pulling back as the hero grows.	
+checklist	F1	unlisted	-	Hero select: Owen, Yoon or John Amoglian, each with their own look	
+checklist	F2	unlisted	-	Third-person over-the-shoulder camera with mouse aim, run, sprint and jump	
+checklist	F3	unlisted	-	Osmar Marcos, the mini man who fires burgers from his mouth, as the only weapon	
+checklist	F4	unlisted	-	Osmar Stomp special: set him down, stomp, and bombs fly out in every direction	
+checklist	F5	unlisted	-	Greek monsters: harpy (flies and swoops), minotaur (charges), cyclops (throws boulders), gorgon (slowing gaze), each attacking differently	
+checklist	F6	unlisted	-	The Hydra boss on the last level, with heads to knock out	
+checklist	F7	unlisted	-	Six levels; after each one the hero grows bigger	
+checklist	F8	unlisted	-	Recruits who fight beside you: Michael, Alex, Landon, Marnik, Mr. Wiederman and Miss Todd	
+checklist	F9	unlisted	-	HUD: health, Stomp meter, level, monsters left, squad names; pause, mute, game over and win screens	
+checklist	S1	unlisted	-	picking one of the heroes · in the slice	
+checklist	S2	unlisted	-	Osmar's burger shooting · in the slice	
+checklist	S3	unlisted	-	the Osmar Stomp special move · in the slice	
+checklist	S4	unlisted	-	growing bigger each level · in the slice	
+checklist	S5	unlisted	-	recruiting more people who help kill monsters · in the slice	
+checklist	S6	unlisted	-	levels · in the slice	
+checklist	M1	unlisted	-	The title shows the three heroes side by side; you pick one with 1, 2 or 3 (or a click).	
+checklist	M2	unlisted	-	Level 1 starts on the beach of the island with Osmar in your hands.	
+checklist	M3	unlisted	-	A prompt says "Click to aim, hold to blast".	
+checklist	M4	unlisted	-	Three harpies flap in slowly from the ruins; a held click sprays burgers and each burger hit makes the harpy flinch and squawk.	
+checklist	M5	unlisted	-	Run with WASD and jump over a broken column to reach the last one.	
+checklist	M6	unlisted	-	The Stomp meter fills with each hit; when it glows the HUD says "Q: OSMAR STOMP", and the first stomp blows up the next group of harpies in a ring of bombs.	
+checklist	M7	unlisted	-	Clearing the level: you grow, Michael runs in from the edge of the map, and level 2 begins with him at your side.	
+checklist	C1	unlisted	-	Level 1 is gentle (harpies only).	
+checklist	C2	unlisted	-	The first real trouble comes in level 2 (around minute 2), when minotaurs charge in a straight line and hit hard, so you have to sidestep or jump.	
+checklist	C3	unlisted	-	Level 3 adds cyclopes that throw boulders from range; level 4 adds gorgons whose gaze slows you; level 5 mixes all four in bigger numbers; level 6 is the Hydra, a boss with several heads that each must be knocked out, with harpies circling.	
+checklist	C4	unlisted	-	A loss (your health hits zero) ends the run: game over, and you restart from level 1.	
+checklist	C5	unlisted	-	Allies who are knocked down get back up after a few seconds.	
+checklist	C6	unlisted	-	Growing bigger gives you more health and bigger burgers, but also a bigger target.	
+webgl	ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)
+browser	HeadlessChrome/158.0.0.0
+console	play	2181	[.WebGL-0xd0c00349400]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels
+scene	play	0	title
+scene	play	1	play
+digits	log	900 20px "Trebuchet MS", "Segoe UI", Verdana, sans-serif	proportional	5.176
+digits	log	900 24px "Trebuchet MS", "Segoe UI", Verdana, sans-serif	proportional	6.211
+digits	log	900 16px "Trebuchet MS", "Segoe UI", Verdana, sans-serif	proportional	4.141
+digits	log	900 56px "Trebuchet MS", "Segoe UI", Verdana, sans-serif	proportional	14.492
+measure	step-time	play	0.052	3.000	436
+lane	play	stop	7.3	601
+console	play	0	[.WebGL-0xd0c00349400]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels
+console	play	0	[.WebGL-0xd0c00349400]GL Driver Message (OpenGL, Performance, GL_CLOSE_PATH_NV, High): GPU stall due to ReadPixels (this message will no longer repeat)
+uncaught	play	0
+text	play	canvas	32,27,261,43	30.0	12.73	inside	Owen + Osmar Marcos
+text	play	canvas	33,54,168,76	36.0	17.62	inside	LEVEL 1 / 6
+text	play	canvas	32,80,160,94	24.0	13.96	inside	Monsters left: 6
+text	play	canvas	237,81,330,97	24.0	17.62	inside	Burgered: 0
+text	play	canvas	32,641,97,653	24.0	17.62	inside	HEALTH
+text	play	canvas	293,640,360,655	24.0	17.62	inside	84 / 100
+text	play	canvas	154,640,237,654	24.0	12.73	inside	Size x1.00
+text	play	canvas	577,639,703,652	24.0	17.62	inside	OSMAR STOMP
+text	play	canvas	1058,133,1117,146	24.0	12.73	inside	SQUAD
+text	play	canvas	1058,161,1215,173	22.5	13.96	inside	Clear a level to recruit
+text	play	canvas	355,578,925,597	27.0	16.27	inside	Click to aim with the mouse  ·  hold click (or F) to blast b
+text	play	canvas	409,604,871,621	24.0	12.71	inside	WASD run  ·  Space jump  ·  Shift sprint  ·  Arrows aim too
+screen	play	drawn
+shot	play	prototypes/burger-blast-olympus/evidence/play.png
+responds	changed	4
