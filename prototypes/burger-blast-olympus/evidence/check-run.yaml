@@ -1,0 +1,165 @@
+# The one-shot's small check (check-run/1).
+# Written by one-shot-check.sh --record: the results are /prototype's reading of
+# evidence/self-check.tsv; never edited by hand.
+kind: check-run/1
+engine: web
+browser: "HeadlessChrome/158.0.0.0"
+time: "2026-12-14 22:29:10"
+checks:
+  - id: boots
+    result: pass
+    evidence:
+      - "evidence/self-check.tsv"
+  - id: shot
+    result: pass
+    evidence:
+      - "evidence/play.png"
+  - id: outlines
+    result: pass
+    evidence:
+      - "evidence/figures.png"
+  - id: brief-words
+    result: pass
+    evidence:
+      - "evidence/brief-words.tsv"
+  - id: emoji
+    result: pass
+    evidence:
+      - "evidence/self-check.tsv"
+  - id: nearest-game
+    result: pass
+    evidence:
+      - "evidence/nearest-game.txt"
+brief_checklist:
+  - id: L1
+    result: pass
+    evidence: "evidence/figures.png"
+    item: "Look: bright, stylized cartoon 3D in the spirit of the genre named (\"Fortnite type... similar graphics\"): chunky rounded low-poly figures with big heads and hands, saturated colours, soft sky-blue sky, a green grassy island ringed by turquoise sea, white marble Greek ruins (broken columns, a small temple, stairs), round olive trees and bouncy hills. Palette roles: heroes in warm primaries (Owen red, Yoon purple, John Amoglian green), allies each with their own colour and hat, monsters in earthy and sickly tones (bronze, olive, stone grey, plum) so they read against the green, burgers golden-brown with a green lettuce line. Signature detail: Osmar Marcos, a little man in a tiny suit and moustache, held out at arm's length, whose mouth opens wide with each burger. Every figure drawn, no emoji, no plain circles."
+  - id: L2
+    result: pass
+    evidence: "evidence/play.png"
+    item: "References: \"Fortnite type\" (you said) gives the genre feel only: the bright cartoon 3D, the over-the-shoulder third-person camera, quick run-and-jump movement and a centre crosshair. Its characters, art, UI, logos, map, building and name are not copied."
+  - id: L3
+    result: pass
+    evidence: "index.html:624"
+    item: "View: 3D · Camera: third person, over the right shoulder, mouse-look orbit, close behind the hero, pulling back as the hero grows."
+  - id: F1
+    result: pass
+    evidence: "index.html:1332"
+    item: "Hero select: Owen, Yoon or John Amoglian, each with their own look"
+  - id: F2
+    result: pass
+    evidence: "index.html:624"
+    item: "Third-person over-the-shoulder camera with mouse aim, run, sprint and jump"
+  - id: F3
+    result: pass
+    evidence: "evidence/stomp.png"
+    item: "Osmar Marcos, the mini man who fires burgers from his mouth, as the only weapon"
+  - id: F4
+    result: pass
+    evidence: "evidence/stomp.png"
+    item: "Osmar Stomp special: set him down, stomp, and bombs fly out in every direction"
+  - id: F5
+    result: pass
+    evidence: "evidence/figures.png"
+    item: "Greek monsters: harpy (flies and swoops), minotaur (charges), cyclops (throws boulders), gorgon (slowing gaze), each attacking differently"
+  - id: F6
+    result: pass
+    evidence: "evidence/hydra.png"
+    item: "The Hydra boss on the last level, with heads to knock out"
+  - id: F7
+    result: pass
+    evidence: "index.html:652"
+    item: "Six levels; after each one the hero grows bigger"
+  - id: F8
+    result: pass
+    evidence: "evidence/hydra.png"
+    item: "Recruits who fight beside you: Michael, Alex, Landon, Marnik, Mr. Wiederman and Miss Todd"
+  - id: F9
+    result: pass
+    evidence: "evidence/play.png"
+    item: "HUD: health, Stomp meter, level, monsters left, squad names; pause, mute, game over and win screens"
+  - id: S1
+    result: pass
+    evidence: "index.html:1332"
+    item: "picking one of the heroes · in the slice"
+  - id: S2
+    result: pass
+    evidence: "index.html:927"
+    item: "Osmar's burger shooting · in the slice"
+  - id: S3
+    result: pass
+    evidence: "index.html:942"
+    item: "the Osmar Stomp special move · in the slice"
+  - id: S4
+    result: pass
+    evidence: "index.html:652"
+    item: "growing bigger each level · in the slice"
+  - id: S5
+    result: pass
+    evidence: "index.html:1008"
+    item: "recruiting more people who help kill monsters · in the slice"
+  - id: S6
+    result: pass
+    evidence: "index.html:647"
+    item: "levels · in the slice"
+  - id: M1
+    result: pass
+    evidence: "index.html:1332"
+    item: "The title shows the three heroes side by side; you pick one with 1, 2 or 3 (or a click)."
+  - id: M2
+    result: pass
+    evidence: "evidence/play.png"
+    item: "Level 1 starts on the island, near the beach, with Osmar in your hands."
+  - id: M3
+    result: pass
+    evidence: "index.html:1312"
+    item: "A prompt says \"Click to aim, hold to blast\"."
+  - id: M4
+    result: pass
+    evidence: "evidence/play.png"
+    item: "Harpies flap in from the edge of the island; a held click sprays burgers and each burger hit makes the harpy flinch and squawk."
+  - id: M5
+    result: pass
+    evidence: "index.html:987"
+    item: "Run with WASD and jump over a broken column to reach the last one."
+  - id: M6
+    result: pass
+    evidence: "index.html:1283"
+    item: "The Stomp meter fills with each hit; when it glows the HUD says \"Q: OSMAR STOMP\", and the first stomp blows up the next group of harpies in a ring of bombs."
+  - id: M7
+    result: pass
+    evidence: "index.html:652"
+    item: "Clearing the level: you grow, Michael runs in from the edge of the map, and level 2 begins with him at your side."
+  - id: C1
+    result: pass
+    evidence: "config.js:74"
+    item: "Level 1 is gentle (harpies only)."
+  - id: C2
+    result: not_run
+    mark: not assessed
+    why: "minotaurs arrive on level 2 and charge hard (20 damage); whether trouble lands near minute 2 needs a person's play"
+    evidence: "config.js:75"
+    item: "The first real trouble comes in level 2 (around minute 2), when minotaurs charge in a straight line and hit hard, so you have to sidestep or jump."
+  - id: C3
+    result: pass
+    evidence: "config.js:76"
+    item: "Level 3 adds cyclopes that throw boulders from range; level 4 adds gorgons whose gaze slows you; level 5 mixes all four in bigger numbers; level 6 is the Hydra, a boss with several heads that each must be knocked out, with harpies circling."
+  - id: C4
+    result: pass
+    evidence: "index.html:717"
+    item: "A loss (your health hits zero) ends the run: game over, and you restart from level 1."
+  - id: C5
+    result: pass
+    evidence: "index.html:720"
+    item: "Allies who are knocked down get back up after a few seconds."
+  - id: C6
+    result: pass
+    evidence: "index.html:703"
+    item: "Growing bigger gives you more health and bigger burgers, but also a bigger target."
+measures:
+  - id: step-time
+    value: 3.000
+    unit: ms
+    by: browser
+    detail: "mean 0.052 ms, slowest 3.000 ms, 436 steps"

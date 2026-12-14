@@ -1,0 +1,31 @@
+L1	pass	evidence/figures.png	toon-shaded chunky big-headed figures with ink outlines, green island, marble ruins, olive trees, turquoise sea, blue sky
+L2	pass	evidence/play.png	third-person over-the-shoulder camera, crosshair, bright cartoon 3D; no Fortnite names, art, UI or building
+L3	pass	index.html:624	camRig: over the right shoulder, mouse-look orbit, distance and height scale with hero size
+F1	pass	index.html:1332	title scene: three heroes in 3D, pick with arrows, 1 2 3 or click; HEROES at index.html:381
+F2	pass	index.html:624	over-shoulder camera, pointer-lock mouse aim, WASD run, Shift sprint, Space jump (index.html:987)
+F3	pass	evidence/stomp.png	Osmar Marcos held by the hero; burgers leave his mouth (fireBurger index.html:927); no guns anywhere
+F4	pass	evidence/stomp.png	updateStomp index.html:942: set him down, hop on his head (BONK), 22 bombs spray out and explode
+F5	pass	evidence/figures.png	harpy swoops, minotaur winds up and charges, cyclops lobs boulders with red landing rings, gorgon fires slowing bolts (index.html:766-830)
+F6	pass	evidence/hydra.png	Hydra with 5 heads, each with its own health; heads droop and grey when knocked out (index.html:847)
+F7	pass	index.html:652	six LEVELS in config.js; hero scale grows by grow_per_level on each clear (probe reached level 6 at size x1.90)
+F8	pass	evidence/hydra.png	all six recruits join after levels 1-5 and throw burgers at monsters; squad list in HUD
+F9	pass	evidence/play.png	health, stomp meter, level, monsters left, squad, radar; pause index.html:1367, mute index.html:1402, game over index.html:717, victory index.html:1388
+S1	pass	index.html:1332	hero select on the title
+S2	pass	index.html:927	burger shooting from Osmar's mouth at the crosshair
+S3	pass	index.html:942	Osmar Stomp
+S4	pass	index.html:652	growth per cleared level
+S5	pass	index.html:1008	recruits arrive and fight
+S6	pass	index.html:647	six levels then victory
+M1	pass	index.html:1332	title with the three heroes side by side, 1 2 3 or click
+M2	pass	evidence/play.png	starts near the beach with Osmar in the hero's hands
+M3	pass	index.html:1312	on-screen prompt: click to aim, hold click to blast
+M4	pass	evidence/play.png	harpies fly in from the island edge; a hit squashes the harpy and plays a hit sound (hurtMonster, sfx.hit)
+M5	pass	index.html:987	WASD run and Space jump; broken columns stand in the arena
+M6	pass	index.html:1283	meter fills per burger hit; flashes "Q: OSMAR STOMP READY!"
+M7	pass	index.html:652	on clear the hero grows and Michael runs in from 26 m away to his slot (addAlly index.html:1008)
+C1	pass	config.js:74	level 1 spawns harpies only
+C2	not_assessed	config.js:75	minotaurs arrive on level 2 and charge hard (20 damage); whether trouble lands near minute 2 needs a person's play
+C3	pass	config.js:76	LEVELS 3-6 add cyclops, gorgon, the mix, then the Hydra with harpies it spawns (index.html:847)
+C4	pass	index.html:717	health at zero: game over, R restarts from level 1
+C5	pass	index.html:720	knocked-down allies get up after ally_revive seconds
+C6	pass	index.html:703	more max health and burger damage per level; the hero's hit radius scales with size
